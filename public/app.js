@@ -343,7 +343,7 @@ async function viewAdmin() {
   $('#areas').onclick = async () => {
     const o = $('#areasout'); o.hidden = false; o.textContent = 'Asking OpenStreetMap…';
     try {
-      const q = '[out:json][timeout:25];node["place"~"^(neighbourhood|suburb|quarter)$"](29.10,-81.15,29.30,-80.95);out tags 200;';
+      const q = '[out:json][timeout:25];node["place"~"^(neighbourhood|suburb|quarter)$"](29.10,-81.15,29.30,-80.95);out body 200;';
       const ov = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ data: q }) }).then((x) => x.json());
       const r = await api('/api/admin/import-areas', { method: 'POST', body: { city: 'daytona-beach', elements: ov.elements || [] } });
       o.textContent = JSON.stringify(r);
