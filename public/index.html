@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heatgrid · the free front page for AI-built apps</title>
+<meta name="description" content="List your AI-built or vibe-coded app for free. Real engagement, not money, decides how much of the grid it owns.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap bar1">
+  <a href="/" class="brand" data-nav>Heatgrid</a>
+  <nav id="nav"></nav>
+</div></header>
+<main id="app" class="wrap"><p class="muted">Loading…</p></main>
+<footer><div class="wrap">
+  <p>Tile size comes from the <a href="/about" data-nav>Genuine Popularity Index</a>: real people visiting, sharing, saving and coming back. Size is never for sale.</p>
+</div></footer>
+
+<dialog id="submit"><form id="subf" class="pad">
+  <h2>List your site, free</h2>
+  <label for="url">Your website</label>
+  <input id="url" name="url" type="text" inputmode="url" placeholder="yourapp.com" required autocomplete="url">
+  <p class="muted" id="subnote">That's all we need. We read your page's title, description and icon, and you're live in the launch lane right away.</p>
+  <div id="ts-submit"></div>
+  <div class="row"><button class="btn" id="go" type="submit">List it free</button><button class="btn ghost" type="button" data-close>Cancel</button></div>
+</form></dialog>
+
+<dialog id="human"><div class="pad">
+  <h2>Quick human check</h2>
+  <p class="muted">Votes and listings only count from real people.</p>
+  <div id="ts-human"></div>
+  <div class="row"><button class="btn ghost" type="button" data-close>Cancel</button></div>
+</div></dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

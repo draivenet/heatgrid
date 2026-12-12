@@ -1,0 +1,14 @@
+{
+  "name": "heatgrid",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "test": "node --test test/*.test.js",
+    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "seed:local": "wrangler d1 execute DB --local --file scripts/demo-seed.sql"
+  },
+  "devDependencies": {
+    "wrangler": "4.172.1"
+  }
+}

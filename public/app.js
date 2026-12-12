@@ -1,0 +1,317 @@
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const app = $('#app');
+let CFG = null, ME = { user: null, projects: [] };
+let tt;
+const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: { 'content-type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  let data = {};
+  try { data = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error(data.error || `Request failed (${r.status})`); e.status = r.status; e.data = data; throw e; }
+  return data;
+}
+
+// ---------- human check (Turnstile) ----------
+let humanOk = false;
+function ensureHuman() {
+  if (humanOk) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const dlg = $('#human');
+    const box = $('#ts-human');
+    box.innerHTML = '';
+    let done = false;
+    const finish = (ok) => { if (done) return; done = true; if (dlg.open) dlg.close(); resolve(ok); };
+    dlg.onclose = () => finish(false);
+    const render = () => window.turnstile.render(box, {
+      sitekey: CFG.turnstileSiteKey,
+      callback: async (token) => {
+        try { await api('/api/human', { method: 'POST', body: { token } }); humanOk = true; finish(true); }
+        catch { toast('Human check failed, please try again'); finish(false); }
+      },
+    });
+    dlg.showModal();
+    if (window.turnstile) render();
+    else { const iv = setInterval(() => { if (window.turnstile) { clearInterval(iv); render(); } }, 200); }
+  });
+}
+
+const signIn = (next = location.pathname) => { location.href = (CFG.devLogin && !CFG.signInGithub ? '/auth/dev?next=' : '/auth/github?next=') + encodeURIComponent(next); };
+
+// ---------- nav ----------
+function renderNav() {
+  const u = ME.user;
+  $('#nav').innerHTML = `<button class="btn" id="add" type="button">List your site</button>
+    ${u ? `<a class="btn ghost" href="/me" data-nav>${u.avatar ? `<img src="${esc(u.avatar)}" alt="">&nbsp;` : ''}My projects</a>${u.isAdmin ? '<a class="btn ghost" href="/admin" data-nav>Admin</a>' : ''}<a class="btn ghost" href="/auth/logout">Sign out</a>`
+      : CFG.signIn ? '<button class="btn ghost" id="signin" type="button">Sign in with GitHub</button>' : ''}`;
+  $('#add').onclick = openSubmit;
+  const si = $('#signin');
+  if (si) si.onclick = () => signIn();
+}
+
+// ---------- tiles ----------
+const glyph = (n) => esc(String(n).replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2));
+function tile(p, size) {
+  const t = size ?? p.tier ?? 1;
+  const ic = p.icon && t >= 2 ? `<img src="${esc(p.icon)}" alt="" loading="lazy" onerror="this.remove()">` : '';
+  return `<a class="tile t${t}" style="background:${esc(p.color)}" href="/p/${esc(p.slug)}" data-nav aria-label="${esc(p.name)}${p.rank ? ', rank ' + p.rank : ''}">
+    <i class="g">${ic}${ic && t >= 4 ? '' : glyph(p.name)}</i>${p.rank ? `<span class="h">#${p.rank}</span>` : ''}<b>${esc(p.name)}</b><span>${esc(p.tagline || '')}</span>
+    ${p.forSale ? '<em class="sale">For sale</em>' : ''}${p.isDemo ? '<small class="demo">demo</small>' : ''}</a>`;
+}
+
+// ---------- views ----------
+let filter = { cat: 'All', q: '' };
+async function viewGrid(niche) {
+  const data = await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : ''));
+  const nicheInfo = niche ? CFG.niches.find((n) => n.slug === niche) : null;
+  document.title = nicheInfo ? `${nicheInfo.name} · Heatgrid` : 'Heatgrid · the free front page for AI-built apps';
+  const draw = () => {
+    const q = filter.q.toLowerCase();
+    const list = data.grid.filter((p) => (filter.cat === 'All' || p.category === filter.cat) && (!q || `${p.name} ${p.tagline}`.toLowerCase().includes(q)));
+    $('#grid').innerHTML = list.map((p) => tile(p)).join('') || `<p style="color:#fff;padding:12px;grid-column:1/-1">No projects match.</p>`;
+  };
+  const cats = ['All', ...CFG.categories];
+  app.innerHTML = `
+    <section class="hero"><h1>${nicheInfo ? esc(nicheInfo.name) : 'The free front page for AI-built apps'}</h1>
+      <p>${nicheInfo ? esc(nicheInfo.description || '') : 'List your app for free with just its address. The more real people visit, share, save and come back to it, the more of the grid it owns.'}</p></section>
+    <div class="filters">${cats.map((c) => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === filter.cat}">${esc(c)}</button>`).join('')}
+      <input id="q" type="search" placeholder="Search projects" aria-label="Search projects" value="${esc(filter.q)}"></div>
+    ${CFG.niches.length ? `<div class="row">${niche ? '<a class="chip" href="/" data-nav>All niches</a>' : ''}${CFG.niches.filter((n) => n.slug !== niche).map((n) => `<a class="chip" href="/n/${esc(n.slug)}" data-nav>${esc(n.name)}</a>`).join('')}</div>` : ''}
+    <h2 class="sec">New today <small>Fresh launches get a wide tile for 72 hours before ranking starts</small></h2>
+    <div class="lane">${data.fresh.map((p) => tile(p, 2)).join('') || '<p class="muted">No launches in the last 72 hours. <button class="btn em" type="button" data-add>List yours</button></p>'}</div>
+    <h2 class="sec">The grid <small>${data.grid.length} projects ranked by Genuine Popularity Index</small></h2>
+    <div class="tiers">${CFG.tiers.map((t) => `<span><i style="width:${[0, 8, 16, 16, 24, 32][t.size]}px;height:${[0, 8, 8, 16, 24, 32][t.size]}px"></i>${t.name}</span>`).join('')}</div>
+    ${data.grid.length ? '<div class="grid" id="grid"></div>' : '<div class="empty"><h2>The grid is waiting for its first projects</h2><p class="muted">New listings spend 72 hours in the launch lane, then take their place here.</p><button class="btn em" type="button" data-add>List your site free</button></div>'}`;
+  if (data.grid.length) draw();
+  app.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { filter.cat = b.dataset.c; app.querySelectorAll('[data-c]').forEach((x) => x.setAttribute('aria-pressed', x === b)); if (data.grid.length) draw(); });
+  const qi = $('#q');
+  qi.oninput = () => { filter.q = qi.value; if (data.grid.length) draw(); };
+  app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
+}
+
+async function viewProfile(slug) {
+  let p;
+  try { p = await api(`/api/project/${slug}`); } catch (e) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Project not found</h2><a class="btn" href="/" data-nav>Back to the grid</a></div>`; return; }
+  document.title = `${p.name} · Heatgrid`;
+  const params = new URLSearchParams(location.search);
+  const ref = params.get('r');
+  const via = (() => { try { const h = new URL(document.referrer).hostname.replace(/^www\./, ''); return h && h !== location.hostname ? h : ''; } catch { return ''; } })();
+  api(`/api/view/${slug}`, { method: 'POST', body: {} }).catch(() => {});
+  let arrived = false;
+  const arrive = () => { if (arrived || !ref) return; arrived = true; api(`/api/arrive/${slug}`, { method: 'POST', body: { r: ref, via } }).catch(() => {}); };
+  if (ref) setTimeout(arrive, 10000);
+
+  const b = p.breakdown || { bySignal: {}, counts: {} };
+  const sig = Object.keys(CFG.labels);
+  const max = Math.max(1, ...sig.map((k) => b.bySignal?.[k] || 0));
+  const goHref = `/go/${p.slug}${via ? `?via=${encodeURIComponent(via)}` : ''}`;
+  app.innerHTML = `
+    <div class="profile">
+      <div>
+        <div class="phead" style="background:${esc(p.color)}">${p.icon ? `<img class="ic" src="${esc(p.icon)}" alt="" onerror="this.remove()">` : ''}
+          <div><h1>${esc(p.name)}</h1><p>${esc(p.tagline || p.host)}</p></div></div>
+        <div class="stats">
+          <div><strong>${p.fresh ? 'New' : '#' + (p.rank ?? '–')}</strong><small>${p.fresh ? 'In the launch lane' : `Rank of ${p.totalProjects}`}</small></div>
+          <div><strong>${p.gpi}</strong><small>GPI</small></div>
+          <div><strong>${(b.counts?.share || 0) + (b.counts?.reshare || 0)}</strong><small>Shared visits</small></div>
+          <div><strong>${b.counts?.save || 0}</strong><small>Saves</small></div></div>
+        <div class="row">
+          <a class="btn em" href="${goHref}" id="visit" rel="noopener">Visit ${esc(p.host)}</a>
+          <button class="btn" type="button" id="up" aria-pressed="${!!p.upvoted}">${p.upvoted ? 'Upvoted' : 'Upvote'}</button>
+          <button class="btn" type="button" id="sv" aria-pressed="${!!p.saved}">${p.saved ? 'Saved' : 'Save'}</button>
+          <button class="btn ghost" type="button" id="sh">Share</button></div>
+        <div id="sharebox"></div>
+        ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="${esc(p.name)} preview" onerror="this.remove()">` : ''}
+        ${p.description && p.description !== p.tagline ? `<p>${esc(p.description)}</p>` : ''}
+        <p class="muted">${esc(p.category)}${p.forSale ? ' · Listed for sale, open to offers' : ''}${p.isDemo ? ' · Demo listing' : ''}</p>
+      </div>
+      <div>
+        <div class="box"><h3>Genuine points, last 30 days</h3>
+          <div class="bars">${sig.map((k) => `<div><span>${esc(CFG.labels[k])}</span><i style="width:${((b.bySignal?.[k] || 0) / max * 100).toFixed(1)}%"></i><em>${Math.round(b.bySignal?.[k] || 0)}</em></div>`).join('')}</div>
+          ${b.held ? `<p class="muted">${b.held} recent actions are on hold for review after an unusual spike.</p>` : ''}
+          <p class="muted">Points are weighted by how genuine each person looks and halve every 7 days. Scores update hourly. <a href="/about" data-nav>How the index works</a></p></div>
+        <div id="makerbox"></div>
+      </div>
+    </div>`;
+
+  const vote = async (type, btn) => {
+    arrive();
+    if (!ME.user) { if (CFG.signIn) return signIn(location.pathname + location.search); return toast('Sign-in is not set up yet'); }
+    if (!(await ensureHuman())) return;
+    const on = btn.getAttribute('aria-pressed') !== 'true';
+    try {
+      await api(`/api/vote/${slug}`, { method: 'POST', body: { type, on, via } });
+      btn.setAttribute('aria-pressed', on);
+      btn.textContent = type === 'save' ? (on ? 'Saved' : 'Save') : (on ? 'Upvoted' : 'Upvote');
+      toast(on ? 'Counted. The grid updates every hour.' : 'Removed');
+    } catch (e) { toast(e.message); }
+  };
+  $('#up').onclick = () => vote('upvote', $('#up'));
+  $('#sv').onclick = () => vote('save', $('#sv'));
+  $('#visit').onclick = arrive;
+  $('#sh').onclick = async () => {
+    arrive();
+    const s = await api(`/api/share/${slug}`, { method: 'POST', body: {} });
+    $('#sharebox').innerHTML = shareBox(p, s);
+    bindCopy($('#sharebox'));
+  };
+  if (p.isMaker) {
+    const s = await api(`/api/share/${slug}`, { method: 'POST', body: {} });
+    $('#makerbox').innerHTML = makerBox(p, s);
+    bindCopy($('#makerbox'));
+    $('#edit').onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try { await api(`/api/project/${slug}`, { method: 'POST', body: { name: f.get('name'), tagline: f.get('tagline'), category: f.get('category'), forSale: f.get('forSale') === 'on' } }); toast('Saved'); } catch (er) { toast(er.message); }
+    };
+  }
+}
+
+function shareBox(p, s) {
+  const text = encodeURIComponent(`${p.name}: ${p.tagline || ''}`);
+  const u = encodeURIComponent(s.url);
+  return `<div class="box"><h3>${s.isMaker ? 'Your share link' : 'Share it'}</h3>
+    <div class="row"><input type="text" readonly value="${esc(s.url)}" aria-label="Share link"><button class="btn" type="button" data-copy="${esc(s.url)}">Copy link</button></div>
+    <div class="row"><a class="btn ghost" href="https://twitter.com/intent/tweet?text=${text}&url=${u}" target="_blank" rel="noopener">Post on X</a>
+      <a class="btn ghost" href="https://www.linkedin.com/sharing/share-offsite/?url=${u}" target="_blank" rel="noopener">LinkedIn</a>
+      <a class="btn ghost" href="https://www.reddit.com/submit?url=${u}&title=${text}" target="_blank" rel="noopener">Reddit</a></div>
+    <p class="muted">${s.isMaker ? 'New visitors who arrive through your link and stick around count double.' : 'People who arrive through links you share count extra for this project.'}</p></div>`;
+}
+
+function makerBox(p, s) {
+  const badge = `<a href="${location.origin}/p/${p.slug}"><img src="${location.origin}/badge/${p.slug}.svg" alt="${esc(p.name)} on Heatgrid"></a>`;
+  const hook = `curl -X POST ${location.origin}/api/hook/${p.slug} \\\n  -H "X-Heatgrid-Secret: ${p.webhookSecret}" \\\n  -H "content-type: application/json" \\\n  -d '{"id":"<your user id>"}'`;
+  return `${shareBox(p, s)}
+    <div class="box"><h3>Live rank badge</h3><p><img src="/badge/${esc(p.slug)}.svg" alt="badge preview"></p>
+      <textarea readonly aria-label="Badge code">${esc(badge)}</textarea><div class="row"><button class="btn" type="button" data-copy="${esc(badge)}">Copy badge code</button></div></div>
+    <div class="box"><h3>Count confirmed signups</h3><p class="muted">Call this from your backend when someone who came from Heatgrid signs up or buys. Each one adds 8 points.</p>
+      <pre>${esc(hook)}</pre><div class="row"><button class="btn" type="button" data-copy="${esc(hook)}">Copy</button></div></div>
+    <form class="box" id="edit"><h3>Edit listing</h3>
+      <label for="e-name">Name</label><input type="text" id="e-name" name="name" value="${esc(p.name)}">
+      <label for="e-tag">Tagline</label><input type="text" id="e-tag" name="tagline" maxlength="140" value="${esc(p.tagline || '')}">
+      <label for="e-cat">Category</label><select id="e-cat" name="category">${CFG.categories.map((c) => `<option ${c === p.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <label><input type="checkbox" name="forSale" ${p.forSale ? 'checked' : ''}> Open to offers to buy this project</label>
+      <div class="row"><button class="btn" type="submit">Save changes</button></div></form>`;
+}
+
+function bindCopy(root) {
+  root.querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch { toast('Copy blocked, select the text instead'); }
+  });
+}
+
+async function viewMe() {
+  if (!ME.user) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Sign in to see your projects</h2>${CFG.signIn ? '<button class="btn" id="si2" type="button">Sign in with GitHub</button>' : ''}</div>`; const s = $('#si2'); if (s) s.onclick = () => signIn('/me'); return; }
+  document.title = 'My projects · Heatgrid';
+  app.innerHTML = `<section class="hero"><h1>My projects</h1><p>Share each project's link to grow its tile. Open a project to get its badge and signup webhook.</p></section>
+    ${ME.projects.length ? `<div class="lane" style="flex-wrap:wrap">${ME.projects.map((p) => tile(p, 2)).join('')}</div>` : '<div class="empty"><h2>No projects yet</h2><button class="btn em" type="button" data-add>List your site free</button></div>'}`;
+  app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
+}
+
+async function viewAdmin() {
+  if (!ME.user?.isAdmin) { app.innerHTML = '<p>Admins only.</p>'; return; }
+  const d = await api('/api/admin/overview');
+  app.innerHTML = `<section class="hero"><h1>Admin</h1></section>
+    <h2 class="sec">Held after a spike</h2>
+    ${d.held.length ? `<table><tr><th>Project</th><th>Type</th><th>Count</th><th></th></tr>${d.held.map((h) => `<tr><td><a href="/p/${esc(h.slug)}" data-nav>${esc(h.name)}</a></td><td>${esc(h.type)}</td><td>${h.n}</td><td><button class="btn" data-h="${esc(h.slug)}" data-a="approve">Count them</button> <button class="btn ghost" data-h="${esc(h.slug)}" data-a="reject">Reject</button></td></tr>`).join('')}</table>` : '<p class="muted">Nothing on hold.</p>'}
+    <h2 class="sec">Latest listings</h2>
+    <table><tr><th>Project</th><th>Site</th><th>GPI</th><th>Status</th><th></th></tr>${d.latest.map((p) => `<tr><td><a href="/p/${esc(p.slug)}" data-nav>${esc(p.name)}</a></td><td>${esc(p.host)}</td><td>${p.gpi}</td><td>${esc(p.status)}</td><td><button class="btn ghost" data-p="${esc(p.slug)}" data-s="${p.status === 'live' ? 'hidden' : 'live'}">${p.status === 'live' ? 'Hide' : 'Show'}</button></td></tr>`).join('')}</table>
+    <form class="box" id="niche"><h3>Add a niche</h3><p class="muted">A niche gets its own grid at /n/slug, or at slug.yourdomain once a domain is set.</p>
+      <label for="n-slug">Slug</label><input type="text" id="n-slug" name="slug" placeholder="games" pattern="[a-z0-9-]{2,30}" required>
+      <label for="n-name">Name</label><input type="text" id="n-name" name="name" placeholder="AI games" required>
+      <label for="n-desc">Description</label><input type="text" id="n-desc" name="description">
+      <div class="row"><button class="btn" type="submit">Add niche</button><button class="btn ghost" type="button" id="rescore">Rescore now</button></div></form>`;
+  app.querySelectorAll('[data-h]').forEach((b) => b.onclick = async () => { await api('/api/admin/held', { method: 'POST', body: { slug: b.dataset.h, action: b.dataset.a } }); viewAdmin(); });
+  app.querySelectorAll('[data-p]').forEach((b) => b.onclick = async () => { await api('/api/admin/project', { method: 'POST', body: { slug: b.dataset.p, status: b.dataset.s } }); viewAdmin(); });
+  $('#niche').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/admin/niche', { method: 'POST', body: Object.fromEntries(f) }); CFG = await api('/api/config'); toast('Niche added'); };
+  $('#rescore').onclick = async () => { await api('/api/admin/rescore', { method: 'POST', body: {} }); toast('Rescored'); };
+}
+
+function viewAbout() {
+  document.title = 'How the Genuine Popularity Index works · Heatgrid';
+  app.innerHTML = `<article class="prose"><h1>How the Genuine Popularity Index works</h1>
+    <p>Every project gets a score each hour: <strong>GPI = 100 × log10(1 + genuine points)</strong>. Rank decides tile size, and size is never for sale.</p>
+    <h2>What earns points</h2>
+    <table><tr><th>Action</th><th>Points</th></tr><tr><td>Click through to the maker's site</td><td>1</td></tr><tr><td>New visitor through the maker's share link</td><td>2</td></tr>
+    <tr><td>New visitor through a link someone else shared</td><td>3</td></tr><tr><td>Upvote</td><td>3</td></tr><tr><td>Return visit on another day</td><td>3</td></tr><tr><td>Save</td><td>4</td></tr><tr><td>Confirmed signup or purchase</td><td>8</td></tr></table>
+    <h2>What makes points count</h2>
+    <p>Each action is multiplied by how genuine the person looks: how long their account has existed and how widely they engage, whether they passed a human check, and whether they are independent of the maker. The maker's own visits count zero. Groups of new accounts voting together from the same network share one vote.</p>
+    <h2>Limits</h2>
+    <p>One person adds at most 8 points to a project. No single source can supply more than 40% of a project's points. Sudden spikes from new accounts are held for review. Every point halves after 7 days and is gone after 30, so the grid shows what is popular now.</p>
+    <h2>Tile sizes</h2><p>Top 1% get a hero tile, the next 4% large, the next 10% medium, the next 20% wide, and everyone else a pixel. New listings spend their first 72 hours in the launch lane.</p></article>`;
+}
+
+// ---------- submit ----------
+function openSubmit() {
+  const dlg = $('#submit');
+  $('#url').value = '';
+  $('#subnote').textContent = "That's all we need. We read your page's title, description and icon, and you're live in the launch lane right away.";
+  dlg.showModal();
+  $('#url').focus();
+}
+$('#subf').onsubmit = async (e) => {
+  e.preventDefault();
+  const url = $('#url').value.trim();
+  if (!ME.user) {
+    if (!CFG.signIn) return toast('Sign-in is not set up yet');
+    sessionStorage.setItem('hg_pending_url', url);
+    return signIn('/?submit=1');
+  }
+  if (!(await ensureHuman())) return;
+  const go = $('#go');
+  go.disabled = true;
+  $('#subnote').textContent = 'Reading your site…';
+  try {
+    const r = await api('/api/submit', { method: 'POST', body: { url, niche: location.pathname.startsWith('/n/') ? location.pathname.split('/')[2] : undefined } });
+    $('#submit').close();
+    ME = await api('/api/me');
+    renderNav();
+    navigate(`/p/${r.slug}`);
+    toast(`${r.name} is live in New today. Share your link to grow it.`);
+  } catch (er) {
+    $('#subnote').textContent = er.message;
+    if (er.data?.slug) $('#subnote').innerHTML = `${esc(er.message)}. <a href="/p/${esc(er.data.slug)}" data-nav>See its listing</a>`;
+  } finally { go.disabled = false; }
+};
+document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
+
+// ---------- router ----------
+function navigate(to) { history.pushState(null, '', to); route(); }
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-nav]');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  if (document.querySelector('dialog[open]')) document.querySelector('dialog[open]').close();
+  navigate(a.getAttribute('href'));
+});
+window.addEventListener('popstate', route);
+
+async function route() {
+  const p = location.pathname;
+  window.scrollTo(0, 0);
+  try {
+    let m;
+    if ((m = p.match(/^\/p\/([a-z0-9-]+)/))) await viewProfile(m[1]);
+    else if ((m = p.match(/^\/n\/([a-z0-9-]+)/))) await viewGrid(m[1]);
+    else if (p === '/me') await viewMe();
+    else if (p === '/admin') await viewAdmin();
+    else if (p === '/about') viewAbout();
+    else await viewGrid(CFG.hostNiche);
+  } catch (e) {
+    app.innerHTML = `<p>Something went wrong: ${esc(e.message)}</p>`;
+  }
+}
+
+(async () => {
+  [CFG, ME] = await Promise.all([api('/api/config'), api('/api/me')]);
+  humanOk = !!CFG.human;
+  renderNav();
+  await route();
+  const params = new URLSearchParams(location.search);
+  if (params.get('submit') === '1' && ME.user) {
+    openSubmit();
+    $('#url').value = sessionStorage.getItem('hg_pending_url') || '';
+    history.replaceState(null, '', '/');
+  }
+})();

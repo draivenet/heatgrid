@@ -1,0 +1,642 @@
+import { score, assignTiers, isSpike, isNewAccount, LABELS, TIERS, DAY, WINDOW_DAYS } from './gpi.js';
+import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
+
+const COLORS = ['#00a86b', '#e8336d', '#1d5c4a', '#3a3a3a', '#008f5b', '#c2185b', '#0f3d2e', '#2e7d5b'];
+const CATEGORIES = ['Productivity', 'Dev tools', 'Design', 'Writing', 'Finance', 'Health', 'Fun', 'Other'];
+const FRESH_MS = 72 * 3600000;
+// Cloudflare's public test keys: always pass. Replace with real keys via secrets/vars.
+const TS_TEST_SITE = '1x00000000000000000000AA';
+const TS_TEST_SECRET = '1x0000000000000000000000000000000AA';
+
+// ---------- helpers ----------
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...headers } });
+const err = (status, message) => json({ error: message }, status);
+const now = () => Date.now();
+const dayOf = (t) => Math.floor(t / DAY);
+const rand = (n = 16) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function cookies(req) {
+  const out = {};
+  for (const part of (req.headers.get('cookie') || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+const setCookie = (name, value, maxAge) =>
+  `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+
+async function sha256(s) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function secret(env) {
+  if (env._secret) return env._secret;
+  let row = await env.DB.prepare('SELECT value FROM config WHERE key = ?').bind('secret').first();
+  if (!row) {
+    await env.DB.prepare('INSERT OR IGNORE INTO config (key, value) VALUES (?, ?)').bind('secret', rand(32)).run();
+    row = await env.DB.prepare('SELECT value FROM config WHERE key = ?').bind('secret').first();
+  }
+  return (env._secret = row.value);
+}
+const sign = async (env, v) => (await sha256((await secret(env)) + '|' + v)).slice(0, 32);
+
+function slugify(s) {
+  return String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'project';
+}
+function colorFor(host) {
+  let h = 0;
+  for (const c of host) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return COLORS[h % COLORS.length];
+}
+
+function nicheFromHost(env, host) {
+  const root = env.ROOT_DOMAIN;
+  if (!root || !host.endsWith('.' + root)) return null;
+  const sub = host.slice(0, -(root.length + 1));
+  return sub && sub !== 'www' && !sub.includes('.') ? sub : null;
+}
+
+// ---------- request context ----------
+async function context(req, env) {
+  const c = cookies(req);
+  const ctx = { req, env, url: new URL(req.url), setCookies: [], user: null };
+  ctx.visitorId = c.hg_v && /^[a-f0-9]{32}$/.test(c.hg_v) ? c.hg_v : null;
+  if (!ctx.visitorId) {
+    ctx.visitorId = rand(16);
+    ctx.setCookies.push(setCookie('hg_v', ctx.visitorId, 400 * 86400));
+  }
+  ctx.human = !!c.hg_h && c.hg_h === (await sign(env, 'human|' + ctx.visitorId));
+  const ip = req.headers.get('cf-connecting-ip') || '0.0.0.0';
+  ctx.ipHash = (await sign(env, 'ip|' + ip)).slice(0, 20);
+  ctx.ip = ip;
+  ctx.asn = req.cf?.asn || 0;
+  if (c.hg_s) {
+    const row = await env.DB.prepare(
+      'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?'
+    ).bind(await sha256(c.hg_s), now()).first();
+    if (row) {
+      ctx.user = row;
+      if (env.ADMIN_LOGINS && env.ADMIN_LOGINS.split(',').map((s) => s.trim().toLowerCase()).includes(row.login.toLowerCase())) ctx.user.is_admin = 1;
+    }
+  }
+  ctx.niche = nicheFromHost(env, ctx.url.hostname);
+  return ctx;
+}
+
+function finish(ctx, res) {
+  if (!ctx.setCookies.length) return res;
+  const r = new Response(res.body, res);
+  for (const c of ctx.setCookies) r.headers.append('set-cookie', c);
+  return r;
+}
+
+async function readBody(req) {
+  try { return await req.json(); } catch { return {}; }
+}
+
+async function projectBySlug(env, slug) {
+  return env.DB.prepare("SELECT * FROM projects WHERE slug = ? AND status = 'live'").bind(slug).first();
+}
+
+// Remember the maker's devices and networks so their own traffic counts zero.
+async function markMaker(ctx) {
+  if (!ctx.user) return;
+  const owns = await ctx.env.DB.prepare('SELECT 1 FROM projects WHERE maker_id = ? LIMIT 1').bind(ctx.user.id).first();
+  if (!owns) return;
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare('INSERT OR IGNORE INTO maker_marks VALUES (?, ?, ?)').bind(ctx.user.id, 'visitor', ctx.visitorId),
+    ctx.env.DB.prepare('INSERT OR IGNORE INTO maker_marks VALUES (?, ?, ?)').bind(ctx.user.id, 'ip', ctx.ipHash),
+  ]);
+}
+
+async function addEvent(ctx, p, type, extra = {}) {
+  return ctx.env.DB.prepare(
+    'INSERT INTO events (project_id, type, user_id, visitor_id, ip_hash, asn, source, human, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(p.id, type, ctx.user?.id ?? null, ctx.visitorId, ctx.ipHash, ctx.asn, extra.source || 'direct', ctx.human ? 1 : 0, now()).run();
+}
+
+function refererSource(req, url) {
+  const ref = req.headers.get('referer');
+  if (!ref) return 'direct';
+  try {
+    const h = new URL(ref).hostname.replace(/^www\./, '');
+    return h === url.hostname ? 'direct' : h;
+  } catch { return 'direct'; }
+}
+
+// ---------- API handlers ----------
+async function apiConfig(ctx) {
+  const { env } = ctx;
+  const niches = (await env.DB.prepare('SELECT slug, name, description FROM niches ORDER BY name').all()).results;
+  return json({
+    turnstileSiteKey: env.TURNSTILE_SITE_KEY || TS_TEST_SITE,
+    signInGithub: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+    signIn: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET) || env.DEV_LOGIN === '1',
+    devLogin: env.DEV_LOGIN === '1',
+    categories: CATEGORIES,
+    tiers: TIERS,
+    labels: LABELS,
+    niches,
+    hostNiche: ctx.niche,
+    rootDomain: env.ROOT_DOMAIN || null,
+    human: ctx.human,
+  });
+}
+
+async function apiGrid(ctx) {
+  const niche = ctx.url.searchParams.get('niche') || ctx.niche || '_all';
+  let row = await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first();
+  if (!row) {
+    await rebuild(ctx.env);
+    row = await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first();
+  }
+  return new Response(row ? row.json : JSON.stringify({ niche, grid: [], fresh: [], updatedAt: now() }), {
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60' },
+  });
+}
+
+function publicProject(p) {
+  return {
+    slug: p.slug, url: p.url, host: p.host, name: p.name, tagline: p.tagline, description: p.description,
+    icon: p.icon, image: p.image, category: p.category, niche: p.niche, forSale: !!p.for_sale, color: p.color,
+    gpi: p.gpi, rank: p.rank, tier: p.tier, createdAt: p.created_at, fresh: now() - p.created_at < FRESH_MS,
+    isDemo: !!p.is_demo, breakdown: p.breakdown ? JSON.parse(p.breakdown) : null, scoredAt: p.scored_at,
+  };
+}
+
+async function apiProject(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return err(404, 'Project not found');
+  const out = publicProject(p);
+  const total = await ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live'").first();
+  out.totalProjects = total.n;
+  out.isMaker = !!ctx.user && ctx.user.id === p.maker_id;
+  if (ctx.user) {
+    const mine = (await ctx.env.DB.prepare(
+      "SELECT type FROM events WHERE project_id = ? AND user_id = ? AND type IN ('upvote','save')"
+    ).bind(p.id, ctx.user.id).all()).results.map((r) => r.type);
+    out.upvoted = mine.includes('upvote');
+    out.saved = mine.includes('save');
+  }
+  if (out.isMaker) out.webhookSecret = p.webhook_secret;
+  return json(out);
+}
+
+// A page view: records the daily view and, on a later day, a return visit.
+async function apiView(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return err(404, 'Project not found');
+  await markMaker(ctx);
+  const today = dayOf(now());
+  const prev = await ctx.env.DB.prepare('SELECT MAX(day) d FROM views WHERE project_id = ? AND visitor_id = ?').bind(p.id, ctx.visitorId).first();
+  await ctx.env.DB.prepare('INSERT OR IGNORE INTO views VALUES (?, ?, ?)').bind(p.id, ctx.visitorId, today).run();
+  let returned = false;
+  if (prev?.d != null && prev.d < today) {
+    await addEvent(ctx, p, 'return', { source: 'direct' });
+    returned = true;
+  }
+  return json({ ok: true, returned, firstVisit: prev?.d == null });
+}
+
+// A visitor who arrived through a share link and stayed 10+ seconds or acted.
+async function apiArrive(ctx, slug) {
+  const body = await readBody(ctx.req);
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p || !body.r) return json({ ok: false });
+  const code = await ctx.env.DB.prepare('SELECT * FROM share_codes WHERE code = ? AND project_id = ?').bind(String(body.r), p.id).first();
+  if (!code) return json({ ok: false });
+  if (code.visitor_id === ctx.visitorId || (ctx.user && code.user_id === ctx.user.id)) return json({ ok: false, reason: 'own link' });
+  // Only new visitors: no view of this project before today.
+  const prior = await ctx.env.DB.prepare('SELECT 1 FROM views WHERE project_id = ? AND visitor_id = ? AND day < ?').bind(p.id, ctx.visitorId, dayOf(now())).first();
+  const already = await ctx.env.DB.prepare(
+    "SELECT 1 FROM events WHERE project_id = ? AND visitor_id = ? AND type IN ('share','reshare')"
+  ).bind(p.id, ctx.visitorId).first();
+  if (prior || already) return json({ ok: false, reason: 'not new' });
+  const type = code.is_maker ? 'share' : 'reshare';
+  // Source = where the link was posted, else who shared it, so the per-source cap applies.
+  const src = body.via && /^[a-z0-9.-]{3,80}$/i.test(body.via) ? body.via.toLowerCase() : `code:${code.code}`;
+  await addEvent(ctx, p, type, { source: src });
+  return json({ ok: true, type });
+}
+
+async function apiShare(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return err(404, 'Project not found');
+  const isMaker = !!ctx.user && ctx.user.id === p.maker_id;
+  const owner = ctx.user
+    ? await ctx.env.DB.prepare('SELECT code FROM share_codes WHERE project_id = ? AND user_id = ?').bind(p.id, ctx.user.id).first()
+    : await ctx.env.DB.prepare('SELECT code FROM share_codes WHERE project_id = ? AND visitor_id = ? AND user_id IS NULL').bind(p.id, ctx.visitorId).first();
+  let code = owner?.code;
+  if (!code) {
+    code = rand(4);
+    await ctx.env.DB.prepare('INSERT INTO share_codes VALUES (?, ?, ?, ?, ?, ?)').bind(code, p.id, ctx.user?.id ?? null, ctx.visitorId, isMaker ? 1 : 0, now()).run();
+  }
+  return json({ code, url: `${ctx.url.origin}/p/${p.slug}?r=${code}`, isMaker });
+}
+
+async function apiVote(ctx, slug) {
+  if (!ctx.user) return err(401, 'Sign in to upvote or save');
+  if (!ctx.human) return err(403, 'Please complete the human check first');
+  const body = await readBody(ctx.req);
+  const type = body.type === 'save' ? 'save' : 'upvote';
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return err(404, 'Project not found');
+  await markMaker(ctx);
+  if (body.on === false) {
+    await ctx.env.DB.prepare('DELETE FROM events WHERE project_id = ? AND user_id = ? AND type = ?').bind(p.id, ctx.user.id, type).run();
+  } else {
+    await ctx.env.DB.prepare(
+      'INSERT OR IGNORE INTO events (project_id, type, user_id, visitor_id, ip_hash, asn, source, human, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)'
+    ).bind(p.id, type, ctx.user.id, ctx.visitorId, ctx.ipHash, ctx.asn, body.via && /^[a-z0-9.:-]{3,80}$/i.test(body.via) ? body.via : 'direct', now()).run();
+  }
+  return json({ ok: true, type, on: body.on !== false });
+}
+
+async function apiHuman(ctx) {
+  const body = await readBody(ctx.req);
+  const form = new FormData();
+  form.append('secret', ctx.env.TURNSTILE_SECRET || TS_TEST_SECRET);
+  form.append('response', String(body.token || ''));
+  form.append('remoteip', ctx.ip);
+  let ok = false;
+  if (ctx.env.DEV_LOGIN === '1' && body.token === 'dev') ok = true;
+  else try {
+    const r = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form });
+    ok = !!(await r.json()).success;
+  } catch { ok = false; }
+  if (!ok) return err(403, 'Human check failed');
+  ctx.human = true;
+  ctx.setCookies.push(setCookie('hg_h', await sign(ctx.env, 'human|' + ctx.visitorId), 86400));
+  return json({ ok: true });
+}
+
+async function apiSubmit(ctx, waitUntil) {
+  if (!ctx.user) return err(401, 'Sign in with GitHub to submit');
+  if (!ctx.human) return err(403, 'Please complete the human check first');
+  const body = await readBody(ctx.req);
+  const url = normalizeUrl(body.url);
+  if (!url) return err(400, "That doesn't look like a public website address");
+  const host = new URL(url).hostname.replace(/^www\./, '');
+  const exists = await ctx.env.DB.prepare('SELECT slug FROM projects WHERE host = ?').bind(host).first();
+  if (exists) return json({ error: 'This site is already listed', slug: exists.slug }, 409);
+  const recent = await ctx.env.DB.prepare('SELECT COUNT(*) n FROM projects WHERE maker_id = ? AND created_at > ?').bind(ctx.user.id, now() - DAY).first();
+  if (recent.n >= 5) return err(429, 'You can list up to 5 sites a day');
+
+  const meta = await readSiteMeta(url);
+  if (!meta.ok) return err(422, meta.error || "We couldn't read that site. Is it online?");
+  const name = (meta.name || host.split('.')[0]).slice(0, 60);
+  let slug = slugify(name);
+  if (await ctx.env.DB.prepare('SELECT 1 FROM projects WHERE slug = ?').bind(slug).first()) slug = `${slug}-${rand(2)}`;
+  const category = guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`);
+  const niche = body.niche && /^[a-z0-9-]{2,30}$/.test(body.niche)
+    ? (await ctx.env.DB.prepare('SELECT slug FROM niches WHERE slug = ?').bind(body.niche).first())?.slug ?? null
+    : ctx.niche;
+  await ctx.env.DB.prepare(
+    `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(slug, meta.url || url, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600),
+    meta.icon, meta.image, category, niche, ctx.user.id, rand(16), colorFor(host), now()).run();
+  await markMaker(ctx);
+  waitUntil(rebuild(ctx.env));
+  return json({ ok: true, slug, name, category });
+}
+
+async function apiUpdateProject(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return err(404, 'Project not found');
+  if (!ctx.user || (ctx.user.id !== p.maker_id && !ctx.user.is_admin)) return err(403, 'Only the maker can edit this');
+  const b = await readBody(ctx.req);
+  const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 60) : p.name;
+  const tagline = typeof b.tagline === 'string' ? b.tagline.trim().slice(0, 140) : p.tagline;
+  const category = CATEGORIES.includes(b.category) ? b.category : p.category;
+  const forSale = typeof b.forSale === 'boolean' ? (b.forSale ? 1 : 0) : p.for_sale;
+  await ctx.env.DB.prepare('UPDATE projects SET name = ?, tagline = ?, category = ?, for_sale = ? WHERE id = ?')
+    .bind(name, tagline, category, forSale, p.id).run();
+  return json({ ok: true });
+}
+
+async function apiMe(ctx) {
+  if (!ctx.user) return json({ user: null });
+  const projects = (await ctx.env.DB.prepare('SELECT * FROM projects WHERE maker_id = ? ORDER BY created_at DESC').bind(ctx.user.id).all()).results;
+  return json({
+    user: { login: ctx.user.login, name: ctx.user.name, avatar: ctx.user.avatar, isAdmin: !!ctx.user.is_admin },
+    projects: projects.map((p) => ({ ...publicProject(p), webhookSecret: p.webhook_secret, status: p.status })),
+  });
+}
+
+// Maker's site reports a confirmed signup or purchase.
+async function apiHook(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return err(404, 'Project not found');
+  const given = ctx.req.headers.get('x-heatgrid-secret') || '';
+  if (given !== p.webhook_secret) return err(401, 'Bad secret');
+  const body = await readBody(ctx.req);
+  const ext = String(body.id || rand(8)).slice(0, 64);
+  const today = await ctx.env.DB.prepare("SELECT COUNT(*) n FROM events WHERE project_id = ? AND type = 'signup' AND created_at > ?").bind(p.id, now() - DAY).first();
+  if (today.n >= 200) return err(429, 'Daily signup limit reached');
+  const dup = await ctx.env.DB.prepare("SELECT 1 FROM events WHERE project_id = ? AND type = 'signup' AND visitor_id = ?").bind(p.id, 'hook:' + ext).first();
+  if (dup) return json({ ok: true, duplicate: true });
+  await ctx.env.DB.prepare(
+    "INSERT INTO events (project_id, type, visitor_id, source, human, created_at) VALUES (?, 'signup', ?, 'webhook', 1, ?)"
+  ).bind(p.id, 'hook:' + ext, now()).run();
+  return json({ ok: true });
+}
+
+async function apiAdmin(ctx, path, waitUntil) {
+  if (!ctx.user?.is_admin) return err(403, 'Admins only');
+  const db = ctx.env.DB;
+  if (path === '/api/admin/overview' && ctx.req.method === 'GET') {
+    const held = (await db.prepare(
+      `SELECT p.slug, p.name, e.type, COUNT(*) n, MIN(e.created_at) since FROM events e JOIN projects p ON p.id = e.project_id
+       WHERE e.held_until > ? AND e.status = 'ok' GROUP BY p.slug, e.type`
+    ).bind(now()).all()).results;
+    const latest = (await db.prepare('SELECT slug, name, host, status, gpi, created_at FROM projects ORDER BY created_at DESC LIMIT 50').all()).results;
+    return json({ held, latest });
+  }
+  const b = await readBody(ctx.req);
+  if (path === '/api/admin/held' && ctx.req.method === 'POST') {
+    const p = await db.prepare('SELECT id FROM projects WHERE slug = ?').bind(b.slug).first();
+    if (!p) return err(404, 'Project not found');
+    if (b.action === 'reject') await db.prepare("UPDATE events SET status = 'rejected' WHERE project_id = ? AND held_until > ?").bind(p.id, now()).run();
+    else await db.prepare('UPDATE events SET held_until = NULL WHERE project_id = ? AND held_until > ?').bind(p.id, now()).run();
+    waitUntil(rebuild(ctx.env));
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/project' && ctx.req.method === 'POST') {
+    await db.prepare('UPDATE projects SET status = ? WHERE slug = ?').bind(b.status === 'hidden' ? 'hidden' : 'live', b.slug).run();
+    waitUntil(rebuild(ctx.env));
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/niche' && ctx.req.method === 'POST') {
+    if (!/^[a-z0-9-]{2,30}$/.test(b.slug || '')) return err(400, 'Bad niche slug');
+    await db.prepare('INSERT OR REPLACE INTO niches VALUES (?, ?, ?, ?)').bind(b.slug, String(b.name || b.slug).slice(0, 40), String(b.description || '').slice(0, 200), now()).run();
+    waitUntil(rebuild(ctx.env));
+    return json({ ok: true });
+  }
+  if (path === '/api/admin/rescore' && ctx.req.method === 'POST') {
+    await rebuild(ctx.env);
+    return json({ ok: true });
+  }
+  return err(404, 'Not found');
+}
+
+// ---------- auth ----------
+async function startSession(ctx, userId) {
+  const token = rand(32);
+  await ctx.env.DB.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await sha256(token), userId, now() + 30 * DAY).run();
+  ctx.setCookies.push(setCookie('hg_s', token, 30 * 86400));
+}
+
+async function auth(ctx, path) {
+  const { env, url } = ctx;
+  const back = (to = '/') => new Response(null, { status: 302, headers: { location: to } });
+  if (path === '/auth/logout') {
+    ctx.setCookies.push(setCookie('hg_s', '', 0));
+    return back();
+  }
+  if (path === '/auth/dev' && env.DEV_LOGIN === '1') {
+    const login = (url.searchParams.get('login') || 'dev').replace(/[^a-z0-9-]/gi, '').slice(0, 30) || 'dev';
+    const ageDays = Number(url.searchParams.get('age') || 400);
+    let u = await env.DB.prepare('SELECT id FROM users WHERE login = ? AND github_id IS NULL').bind(login).first();
+    if (!u) {
+      u = await env.DB.prepare('INSERT INTO users (login, name, github_created_at, created_at) VALUES (?, ?, ?, ?) RETURNING id')
+        .bind(login, login, now() - ageDays * DAY, now() - Math.min(ageDays, 60) * DAY).first();
+    }
+    await startSession(ctx, u.id);
+    return back(url.searchParams.get('next') || '/');
+  }
+  if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) return new Response('GitHub sign-in is not configured yet.', { status: 503 });
+  if (path === '/auth/github') {
+    const state = rand(12);
+    const next = url.searchParams.get('next') || '/';
+    ctx.setCookies.push(setCookie('hg_state', `${state}|${next.startsWith('/') ? next : '/'}`, 600));
+    const q = new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, redirect_uri: `${url.origin}/auth/callback`, state, scope: 'read:user' });
+    return back(`https://github.com/login/oauth/authorize?${q}`);
+  }
+  if (path === '/auth/callback') {
+    const [state, next] = (cookies(ctx.req).hg_state || '').split('|');
+    if (!state || state !== url.searchParams.get('state')) return new Response('Sign-in expired, please try again.', { status: 400 });
+    const tok = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code: url.searchParams.get('code') }),
+    }).then((r) => r.json());
+    if (!tok.access_token) return new Response('GitHub sign-in failed.', { status: 400 });
+    const gh = await fetch('https://api.github.com/user', {
+      headers: { authorization: `Bearer ${tok.access_token}`, 'user-agent': 'heatgrid', accept: 'application/vnd.github+json' },
+    }).then((r) => r.json());
+    if (!gh.id) return new Response('GitHub sign-in failed.', { status: 400 });
+    const u = await env.DB.prepare(
+      `INSERT INTO users (github_id, login, name, avatar, github_created_at, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(github_id) DO UPDATE SET login = excluded.login, name = excluded.name, avatar = excluded.avatar RETURNING id`
+    ).bind(gh.id, gh.login, gh.name || gh.login, gh.avatar_url || null, Date.parse(gh.created_at) || now(), now()).first();
+    await startSession(ctx, u.id);
+    ctx.setCookies.push(setCookie('hg_state', '', 0));
+    return back(next || '/');
+  }
+  return new Response('Not found', { status: 404 });
+}
+
+// ---------- outbound click ----------
+async function go(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return new Response('Not found', { status: 404 });
+  await markMaker(ctx);
+  const seen = await ctx.env.DB.prepare(
+    "SELECT 1 FROM events WHERE project_id = ? AND visitor_id = ? AND type = 'click' AND created_at > ?"
+  ).bind(p.id, ctx.visitorId, now() - DAY).first();
+  if (!seen) await addEvent(ctx, p, 'click', { source: ctx.url.searchParams.get('via') || refererSource(ctx.req, ctx.url) });
+  const dest = new URL(p.url);
+  dest.searchParams.set('ref', 'heatgrid');
+  return new Response(null, { status: 302, headers: { location: dest.toString(), 'cache-control': 'no-store' } });
+}
+
+// ---------- badge ----------
+async function badge(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  const label = !p ? 'not listed' : now() - p.created_at < FRESH_MS ? 'new today' : `#${p.rank ?? '–'} · GPI ${p.gpi}`;
+  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const w1 = 8 + brand.length * 7.2, w2 = 12 + label.length * 6.8;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w1 + w2}" height="22" role="img" aria-label="${esc(brand)}: ${esc(label)}">
+<rect width="${w1}" height="22" fill="#00a86b"/><rect x="${w1}" width="${w2}" height="22" fill="#04140d"/>
+<g font-family="Verdana,DejaVu Sans,sans-serif" font-size="12" font-weight="bold"><text x="6" y="15" fill="#04140d">${esc(brand)}</text>
+<text x="${w1 + 6}" y="15" fill="#fff">${esc(label)}</text></g></svg>`;
+  return new Response(svg, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=300' } });
+}
+
+// ---------- profile page with share-card meta ----------
+async function profilePage(ctx, slug) {
+  const p = await projectBySlug(ctx.env, slug);
+  const page = await ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url)));
+  if (!p) return new Response(page.body, { status: 404, headers: page.headers });
+  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const title = `${p.name} on ${brand}`;
+  const desc = p.tagline || `Discover ${p.name}, an AI-built app on ${brand}.`;
+  return new HTMLRewriter()
+    .on('title', { element(e) { e.setInnerContent(title); } })
+    .on('meta[name="description"]', { element(e) { e.setAttribute('content', desc); } })
+    .on('head', {
+      element(e) {
+        e.append(`<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
+<meta property="og:url" content="${esc(`${ctx.url.origin}/p/${p.slug}`)}">${p.image ? `<meta property="og:image" content="${esc(p.image)}">` : ''}
+<meta name="twitter:card" content="${p.image ? 'summary_large_image' : 'summary'}">`, { html: true });
+      },
+    })
+    .transform(page);
+}
+
+// ---------- scoring ----------
+export async function rebuild(env) {
+  const db = env.DB;
+  const t = now();
+  const since = t - WINDOW_DAYS * DAY;
+  const projects = (await db.prepare("SELECT * FROM projects WHERE status = 'live'").all()).results;
+  const niches = (await db.prepare('SELECT slug, name FROM niches').all()).results;
+
+  // Spike hold: compare the last hour's votes from new accounts to the previous week.
+  const newVotes = (await db.prepare(
+    `SELECT e.project_id, CAST(e.created_at / 3600000 AS INTEGER) h, COUNT(*) n FROM events e JOIN users u ON u.id = e.user_id
+     WHERE e.type IN ('upvote','save') AND e.created_at > ? AND u.created_at > ? AND e.held_until IS NULL AND e.status = 'ok'
+     GROUP BY e.project_id, h`
+  ).bind(t - 7 * DAY, t - 7 * DAY).all()).results;
+  const hourNow = Math.floor(t / 3600000);
+  const holds = [];
+  const byProj = new Map();
+  for (const r of newVotes) {
+    if (!byProj.has(r.project_id)) byProj.set(r.project_id, new Map());
+    byProj.get(r.project_id).set(r.h, r.n);
+  }
+  for (const [pid, hours] of byProj) {
+    const last = (hours.get(hourNow) || 0) + (hours.get(hourNow - 1) || 0);
+    const hist = [];
+    for (let h = hourNow - 168; h < hourNow - 1; h++) hist.push(hours.get(h) || 0);
+    if (isSpike(last, hist)) {
+      holds.push(db.prepare(
+        `UPDATE events SET held_until = ? WHERE project_id = ? AND type IN ('upvote','save') AND created_at > ?
+         AND user_id IN (SELECT id FROM users WHERE created_at > ?)`
+      ).bind(t + DAY, pid, (hourNow - 1) * 3600000, t - 7 * DAY));
+    }
+  }
+  if (holds.length) await db.batch(holds);
+
+  const events = (await db.prepare(
+    "SELECT * FROM events WHERE created_at > ? AND status = 'ok' AND (held_until IS NULL OR held_until < ?)"
+  ).bind(since, t).all()).results;
+  const users = (await db.prepare(
+    'SELECT id, created_at, github_created_at FROM users WHERE id IN (SELECT DISTINCT user_id FROM events WHERE created_at > ? AND user_id IS NOT NULL)'
+  ).bind(since).all()).results;
+  const diversity = new Map();
+  for (const e of events) if (e.user_id) {
+    if (!diversity.has(e.user_id)) diversity.set(e.user_id, new Set());
+    diversity.get(e.user_id).add(e.project_id);
+  }
+  const actors = new Map(users.map((u) => [u.id, {
+    userId: u.id,
+    platformAgeDays: (t - u.created_at) / DAY,
+    githubAgeDays: u.github_created_at ? (t - u.github_created_at) / DAY : 0,
+    distinctProjects: diversity.get(u.id)?.size || 0,
+  }]));
+  const marks = (await db.prepare('SELECT * FROM maker_marks').all()).results;
+  const makers = new Map();
+  for (const m of marks) {
+    if (!makers.has(m.user_id)) makers.set(m.user_id, { userIds: new Set([m.user_id]), visitorIds: new Set(), ipHashes: new Set() });
+    makers.get(m.user_id)[m.kind === 'ip' ? 'ipHashes' : 'visitorIds'].add(m.value);
+  }
+  const evByProject = new Map();
+  for (const e of events) {
+    if (!evByProject.has(e.project_id)) evByProject.set(e.project_id, []);
+    evByProject.get(e.project_id).push(e);
+  }
+
+  const held = new Map((await db.prepare(
+    "SELECT project_id, COUNT(*) n FROM events WHERE held_until > ? AND status = 'ok' GROUP BY project_id"
+  ).bind(t).all()).results.map((r) => [r.project_id, r.n]));
+
+  for (const p of projects) {
+    const maker = makers.get(p.maker_id) || { userIds: new Set([p.maker_id]), visitorIds: new Set(), ipHashes: new Set() };
+    const r = score(evByProject.get(p.id) || [], { now: t, actors, maker });
+    p.gpi = r.gpi;
+    p.breakdown = JSON.stringify({ S: Math.round(r.S * 10) / 10, bySignal: r.bySignal, counts: r.counts, discounted: r.discounted, held: held.get(p.id) || 0 });
+  }
+
+  // Fresh projects sit in the launch lane; the rest compete on the grid.
+  const ranked = projects.filter((p) => t - p.created_at >= FRESH_MS);
+  const fresh = projects.filter((p) => t - p.created_at < FRESH_MS).sort((a, b) => b.created_at - a.created_at);
+  const tiers = assignTiers(ranked);
+  for (const p of ranked) Object.assign(p, tiers.get(p.id));
+  for (const p of fresh) { p.rank = null; p.tier = 2; }
+
+  const updates = projects.map((p) => db.prepare('UPDATE projects SET gpi = ?, rank = ?, tier = ?, breakdown = ?, scored_at = ? WHERE id = ?')
+    .bind(p.gpi, p.rank ?? null, p.tier, p.breakdown, t, p.id));
+  const tile = (p, extra = {}) => ({
+    slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category,
+    niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo, ...extra,
+  });
+  const snap = (key, list, lane, meta = {}) => db.prepare('INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?)')
+    .bind(key, JSON.stringify({ niche: key, ...meta, updatedAt: t, grid: list, fresh: lane.map((p) => tile(p)) }), t);
+  const sorted = [...ranked].sort((a, b) => a.rank - b.rank);
+  updates.push(snap('_all', sorted.map((p) => tile(p)), fresh));
+  for (const n of niches) {
+    const inN = sorted.filter((p) => p.niche === n.slug);
+    const nt = assignTiers(inN);
+    updates.push(snap(n.slug, inN.map((p) => tile(p, nt.get(p.id))), fresh.filter((p) => p.niche === n.slug), { name: n.name }));
+  }
+  // D1 batches are limited in size; send in chunks.
+  for (let i = 0; i < updates.length; i += 50) await db.batch(updates.slice(i, i + 50));
+  // Housekeeping: old views and expired sessions.
+  await db.batch([
+    db.prepare('DELETE FROM views WHERE day < ?').bind(dayOf(t) - WINDOW_DAYS - 1),
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(t),
+  ]);
+  return { projects: projects.length, events: events.length, held: holds.length };
+}
+
+// ---------- router ----------
+export default {
+  async fetch(req, env, ectx) {
+    const url = new URL(req.url);
+    const path = url.pathname;
+    const isApp = path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/go/') || path.startsWith('/p/') || path.startsWith('/badge/') || path.startsWith('/n/');
+    if (!isApp) return env.ASSETS.fetch(req);
+    // Same-origin check for state-changing requests (webhooks are the exception).
+    if (req.method !== 'GET' && !path.startsWith('/api/hook/')) {
+      const origin = req.headers.get('origin');
+      if (origin && origin !== url.origin) return err(403, 'Cross-site request refused');
+    }
+    const ctx = await context(req, env);
+    const waitUntil = (p) => ectx.waitUntil(p);
+    let res;
+    try {
+      let m;
+      if (path === '/api/config') res = await apiConfig(ctx);
+      else if (path === '/api/grid') res = await apiGrid(ctx);
+      else if (path === '/api/me') res = await apiMe(ctx);
+      else if (path === '/api/human' && req.method === 'POST') res = await apiHuman(ctx);
+      else if (path === '/api/submit' && req.method === 'POST') res = await apiSubmit(ctx, waitUntil);
+      else if (path.startsWith('/api/admin/')) res = await apiAdmin(ctx, path, waitUntil);
+      else if ((m = path.match(/^\/api\/project\/([a-z0-9-]+)$/))) res = req.method === 'POST' ? await apiUpdateProject(ctx, m[1]) : await apiProject(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/view\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiView(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/arrive\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiArrive(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/share\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiShare(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/vote\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiVote(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/hook\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiHook(ctx, m[1]);
+      else if ((m = path.match(/^\/go\/([a-z0-9-]+)$/))) res = await go(ctx, m[1]);
+      else if ((m = path.match(/^\/badge\/([a-z0-9-]+)\.svg$/))) res = await badge(ctx, m[1]);
+      else if ((m = path.match(/^\/p\/([a-z0-9-]+)\/?$/))) res = await profilePage(ctx, m[1]);
+      else if (path.startsWith('/n/')) res = await env.ASSETS.fetch(new Request(new URL('/index.html', url)));
+      else if (path.startsWith('/auth/')) res = await auth(ctx, path);
+      else res = err(404, 'Not found');
+    } catch (e) {
+      console.error(e);
+      res = err(500, 'Something went wrong');
+    }
+    return finish(ctx, res);
+  },
+  async scheduled(event, env, ectx) {
+    ectx.waitUntil(rebuild(env).then((r) => console.log('rescored', JSON.stringify(r))));
+  },
+};

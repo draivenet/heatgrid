@@ -1,0 +1,50 @@
+# Heatgrid
+
+A free marketplace for AI-built and vibe-coded apps. The front page is a grid where every project holds a tile, and tile size is earned by real engagement through the **Genuine Popularity Index (GPI)**, never bought.
+
+Runs entirely on Cloudflare's free tier: one Worker (API + static assets), a D1 database, and an hourly cron that rescores everything.
+
+## How it works
+
+- `public/` is the static front end (grid, project profiles, URL-only submission, maker tools, admin).
+- `src/worker.js` handles the API, GitHub sign-in, tracked outbound links (`/go/<slug>`), share links (`/p/<slug>?r=<code>`), live rank badges (`/badge/<slug>.svg`), the signup webhook (`/api/hook/<slug>`), and the hourly rescoring.
+- `src/gpi.js` is the scoring algorithm, as pure functions with unit tests in `test/`.
+- `src/meta.js` reads a submitted site's name, description, icon and social image.
+- Niches: add one in `/admin`; it gets its own grid at `/n/<slug>`, and at `<slug>.<ROOT_DOMAIN>` once `ROOT_DOMAIN` is set.
+
+### Genuine Popularity Index
+
+`GPI = 100 × log10(1 + S)`, where `S` sums, over the last 30 days, `weight × genuineness × decay` for each action:
+
+| Action | Weight |
+| --- | --- |
+| Outbound click (once per person per day) | 1 |
+| New visitor through the maker's share link | 2 |
+| New visitor through someone else's reshared link | 3 |
+| Upvote | 3 |
+| Return visit on another day | 3 |
+| Save | 4 |
+| Confirmed signup (maker webhook) | 8 |
+
+Genuineness = account trust × human check × independence from the maker. Decay halves every 7 days. Caps: 8 points per person per project, 40% per source, and spikes from new accounts are held for review. Rank percentiles set tile size (hero 1%, large 4%, medium 10%, wide 20%, pixel the rest); new listings spend 72 hours in the launch lane.
+
+## Local development
+
+```
+npm install
+cp .dev.vars.example .dev.vars   # enables /auth/dev sign-in and a dev human check
+npm run dev
+npm run seed:local               # optional demo projects, local only
+npm test
+```
+
+## Deploy
+
+Cloudflare Workers Builds deploys every push to `main` with `npm run deploy` (applies D1 migrations, then deploys).
+
+Settings (Cloudflare dashboard → the Worker → Settings → Variables and secrets):
+
+- `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a GitHub OAuth app with callback `https://<your-worker-host>/auth/callback`.
+- `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`: a Turnstile widget for the site's host. Until set, Cloudflare's always-pass test keys are used.
+- `ROOT_DOMAIN`: the real domain once chosen (enables niche subdomains).
+- `ADMIN_LOGINS`: GitHub logins that can open `/admin`.

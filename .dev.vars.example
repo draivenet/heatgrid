@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local development.
+DEV_LOGIN=1
+ADMIN_LOGINS=dev
+# GITHUB_CLIENT_ID=
+# GITHUB_CLIENT_SECRET=

@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "heatgrid",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/auth/*", "/go/*", "/p/*", "/badge/*", "/n/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "heatgrid", "database_id": "REPLACE_WITH_D1_ID", "migrations_dir": "migrations" }
+  ],
+  "triggers": { "crons": ["7 * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "BRAND_NAME": "Heatgrid",
+    // Set once a real domain is chosen; niches then live at <niche>.<ROOT_DOMAIN>.
+    "ROOT_DOMAIN": "",
+    // Comma-separated GitHub logins that can open /admin.
+    "ADMIN_LOGINS": "draivenet"
+  }
+}
