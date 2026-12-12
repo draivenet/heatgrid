@@ -36,7 +36,23 @@ export function guessCategory(text) {
   return best;
 }
 
-const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
+  if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m; }
+  return ENT[e.toLowerCase()] ?? m;
+});
+const clean = (s) => decode(String(s || '')).replace(/\s+/g, ' ').trim();
+
+// A page title is often a slogan. Keep the brand: cut at separators, and when what is left
+// is a long phrase that never names the site, fall back to the site's own name.
+export function brandName(raw, host) {
+  let name = clean(raw.split(/\s[|–—-]\s|:\s/)[0]) || clean(raw);
+  const label = String(host || '').replace(/^www\./, '').split('.')[0];
+  if (label && name.split(' ').length >= 4 && !name.toLowerCase().replace(/[^a-z0-9]/g, '').includes(label.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
+    name = label.charAt(0).toUpperCase() + label.slice(1);
+  }
+  return name;
+}
 
 export async function readSiteMeta(url) {
   let res;
@@ -92,7 +108,8 @@ export async function readSiteMeta(url) {
   const abs = (h) => { try { const u = new URL(h, base); return /^https?:$/.test(u.protocol) ? u.toString() : null; } catch { return null; } };
   const icon = m.icons.find((i) => i.apple) || m.icons.find((i) => /(\d+)/.test(i.sizes) && parseInt(i.sizes, 10) >= 64) || m.icons[0];
   const rawName = clean(m.siteName || m.ogTitle || m.title);
-  const name = clean(rawName.split(/\s[|–—-]\s/)[0]) || rawName;
+  let host = ''; try { host = new URL(base).hostname; } catch {}
+  const name = brandName(rawName, host) || rawName;
   return {
     ok: true,
     url: base,

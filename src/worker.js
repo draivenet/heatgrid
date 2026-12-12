@@ -386,6 +386,13 @@ async function apiAdmin(ctx, path, waitUntil) {
     waitUntil(rebuild(ctx.env));
     return json({ ok: true });
   }
+  if (path === '/api/admin/rename' && ctx.req.method === 'POST') {
+    const name = String(b.name || '').trim().slice(0, 80);
+    if (!name) return err(400, 'Name required');
+    await db.prepare('UPDATE projects SET name = ? WHERE slug = ?').bind(name, b.slug).run();
+    waitUntil(rebuild(ctx.env));
+    return json({ ok: true });
+  }
   if (path === '/api/admin/import-sites' && ctx.req.method === 'POST') {
     const r = await importSites(ctx, b);
     waitUntil(rebuild(ctx.env));
@@ -727,7 +734,11 @@ export async function rebuild(env) {
   const snap = (key, list, lane, meta = {}) => db.prepare('INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?)')
     .bind(key, JSON.stringify({ niche: key, ...meta, updatedAt: t, grid: list, fresh: lane.map((p) => tile(p)) }), t);
   const sorted = [...ranked].sort((a, b) => a.rank - b.rank);
-  updates.push(snap('_all', sorted.map((p) => tile(p)), fresh));
+  // The front page is the apps grid; local places live only in their own niches.
+  const apps = sorted.filter((p) => p.kind !== 'place').map((p) => ({ ...p }));
+  rankAndTier(apps);
+  const at = new Map(apps.map((p) => [p.id, { rank: p.rank, tier: p.tier }]));
+  updates.push(snap('_all', apps.map((p) => tile(p, at.get(p.id))), fresh.filter((p) => p.kind !== 'place')));
   for (const n of niches) {
     const inN = sorted.filter((p) => p.niche === n.slug).map((p) => ({ ...p }));
     rankAndTier(inN);
