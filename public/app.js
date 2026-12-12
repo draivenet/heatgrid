@@ -326,7 +326,11 @@ async function viewAdmin() {
     const cats = f.get('category') === '*' ? Object.keys(CFG.cats) : [f.get('category')];
     const lines = [];
     for (const category of cats) {
-      try { const r = await api('/api/admin/import-osm', { method: 'POST', body: { city: f.get('city'), category } }); lines.push(`${category}: found ${r.found}, added ${r.added}, updated ${r.updated} (${r.source}) → ${r.path}`); }
+      try {
+        // Ask OpenStreetMap from this browser (Overpass often refuses cloud servers), then send the results.
+        const { query } = await api('/api/admin/import-osm', { method: 'POST', body: { city: f.get('city'), category, queryOnly: true } });
+        const ov = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ data: query }) }).then((x) => x.json());
+        const r = await api('/api/admin/import-osm', { method: 'POST', body: { city: f.get('city'), category, elements: ov.elements || [] } }); lines.push(`${category}: found ${r.found}, added ${r.added}, updated ${r.updated} (${r.source}) → ${r.path}`); }
       catch (er) { lines.push(`${category}: ${er.message}`); }
       o.textContent = lines.join('\n');
     }

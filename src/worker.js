@@ -581,6 +581,7 @@ async function importOsm(ctx, b) {
   const db = ctx.env.DB;
   const city = b.city, cat = b.category;
   if (!CITIES[city] || !CATS[cat]) return { error: 'Unknown city or category' };
+  if (b.queryOnly) return { query: overpassQuery(city, cat) };
   const c = CITIES[city];
   const slugN = nicheSlug(city, cat);
   await db.prepare(`INSERT INTO niches (slug, name, description, created_at, kind, intro, city, category) VALUES (?, ?, ?, ?, 'places', ?, ?, ?)
