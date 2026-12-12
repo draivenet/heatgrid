@@ -7,7 +7,7 @@
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/auth/*", "/go/*", "/p/*", "/badge/*", "/n/*"]
+    "run_worker_first": ["/", "/sitemap.xml", "/robots.txt", "/llms.txt", "/api/*", "/auth/*", "/go/*", "/p/*", "/badge/*", "/n/*"]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "heatgrid", "database_id": "f4ec77b0-3114-4583-9488-3f50e9e91e3d", "migrations_dir": "migrations" }

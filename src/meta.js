@@ -52,7 +52,7 @@ export async function readSiteMeta(url) {
   if (!res.ok) return { ok: false, error: `That site answered with an error (${res.status}).` };
   if (!(res.headers.get('content-type') || '').includes('html')) return { ok: false, error: "That address doesn't serve a web page." };
 
-  const m = { title: '', ogTitle: '', siteName: '', description: '', ogDescription: '', image: '', icons: [], keywords: '' };
+  const m = { title: '', ogTitle: '', siteName: '', description: '', ogDescription: '', image: '', icons: [], keywords: '', claim: '' };
   let inTitle = false;
   const rw = new HTMLRewriter()
     .on('title', {
@@ -69,6 +69,7 @@ export async function readSiteMeta(url) {
         else if (k === 'og:description') m.ogDescription = v;
         else if ((k === 'og:image' || k === 'twitter:image') && !m.image) m.image = v;
         else if (k === 'keywords') m.keywords = v;
+        else if (k === 'heatgrid-claim') m.claim = v;
       },
     })
     .on('link', {
@@ -100,5 +101,6 @@ export async function readSiteMeta(url) {
     image: m.image ? abs(m.image) : null,
     icon: (icon && abs(icon.href)) || abs('/favicon.ico'),
     keywords: clean(m.keywords),
+    claim: clean(m.claim),
   };
 }

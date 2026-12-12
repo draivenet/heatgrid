@@ -1,8 +1,12 @@
 import { score, assignTiers, isSpike, isNewAccount, LABELS, TIERS, DAY, WINDOW_DAYS } from './gpi.js';
 import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
+import { projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress } from './seo.js';
 
 const COLORS = ['#00a86b', '#e8336d', '#1d5c4a', '#3a3a3a', '#008f5b', '#c2185b', '#0f3d2e', '#2e7d5b'];
-const CATEGORIES = ['Productivity', 'Dev tools', 'Design', 'Writing', 'Finance', 'Health', 'Fun', 'Other'];
+const CATEGORIES = ['Productivity', 'Dev tools', 'Design', 'Writing', 'Finance', 'Health', 'Fun', 'Restaurant', 'Other'];
+const SYSTEM_USER = 0;
+const mapsUrl = (p) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.name} ${placeAddress(p)}`)}`;
+const jarr = (s) => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const FRESH_MS = 72 * 3600000;
 // Cloudflare's public test keys: always pass. Replace with real keys via secrets/vars.
 const TS_TEST_SITE = '1x00000000000000000000AA';
@@ -45,7 +49,7 @@ async function secret(env) {
 const sign = async (env, v) => (await sha256((await secret(env)) + '|' + v)).slice(0, 32);
 
 function slugify(s) {
-  return String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'project';
+  return String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '') || 'project';
 }
 function colorFor(host) {
   let h = 0;
@@ -131,7 +135,7 @@ function refererSource(req, url) {
 // ---------- API handlers ----------
 async function apiConfig(ctx) {
   const { env } = ctx;
-  const niches = (await env.DB.prepare('SELECT slug, name, description FROM niches ORDER BY name').all()).results;
+  const niches = (await env.DB.prepare('SELECT slug, name, description, kind, intro FROM niches ORDER BY name').all()).results;
   return json({
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || TS_TEST_SITE,
     signInGithub: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
@@ -163,8 +167,12 @@ function publicProject(p) {
   return {
     slug: p.slug, url: p.url, host: p.host, name: p.name, tagline: p.tagline, description: p.description,
     icon: p.icon, image: p.image, category: p.category, niche: p.niche, forSale: !!p.for_sale, color: p.color,
-    gpi: p.gpi, rank: p.rank, tier: p.tier, createdAt: p.created_at, fresh: now() - p.created_at < FRESH_MS,
+    gpi: p.gpi, rank: p.rank, tier: p.tier, createdAt: p.created_at, fresh: p.claimed !== 0 && now() - p.created_at < FRESH_MS,
     isDemo: !!p.is_demo, breakdown: p.breakdown ? JSON.parse(p.breakdown) : null, scoredAt: p.scored_at,
+    kind: p.kind || 'site', claimed: p.claimed !== 0, address: p.address, locality: p.locality, region: p.region,
+    postalCode: p.postal_code, country: p.country, phone: p.phone, facts: jarr(p.facts), sources: jarr(p.sources),
+    fullAddress: p.kind === 'place' ? placeAddress(p) : null, mapsUrl: p.kind === 'place' ? mapsUrl(p) : null,
+    hasWebsite: !(p.kind === 'place' && p.host.startsWith('place-')),
   };
 }
 
@@ -373,15 +381,132 @@ async function apiAdmin(ctx, path, waitUntil) {
   }
   if (path === '/api/admin/niche' && ctx.req.method === 'POST') {
     if (!/^[a-z0-9-]{2,30}$/.test(b.slug || '')) return err(400, 'Bad niche slug');
-    await db.prepare('INSERT OR REPLACE INTO niches VALUES (?, ?, ?, ?)').bind(b.slug, String(b.name || b.slug).slice(0, 40), String(b.description || '').slice(0, 200), now()).run();
+    await db.prepare('INSERT OR REPLACE INTO niches (slug, name, description, created_at, kind, intro) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(b.slug, String(b.name || b.slug).slice(0, 60), String(b.description || '').slice(0, 200), now(), b.kind === 'places' ? 'places' : 'apps', String(b.intro || '').slice(0, 1000)).run();
     waitUntil(rebuild(ctx.env));
     return json({ ok: true });
+  }
+  if (path === '/api/admin/import-sites' && ctx.req.method === 'POST') {
+    const r = await importSites(ctx, b);
+    waitUntil(rebuild(ctx.env));
+    return json({ results: r });
+  }
+  if (path === '/api/admin/import-places' && ctx.req.method === 'POST') {
+    const r = await importPlaces(ctx, b);
+    waitUntil(rebuild(ctx.env));
+    return json({ results: r });
   }
   if (path === '/api/admin/rescore' && ctx.req.method === 'POST') {
     await rebuild(ctx.env);
     return json({ ok: true });
   }
   return err(404, 'Not found');
+}
+
+// ---------- claiming a preloaded listing ----------
+async function apiClaim(ctx, slug, verify) {
+  if (!ctx.user) return err(401, 'Sign in with GitHub to claim a listing');
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return err(404, 'Project not found');
+  if (p.claimed) return err(409, 'This listing is already managed by its owner');
+  if (p.kind === 'place' && p.host.startsWith('place-')) return err(400, 'Places without a website are claimed by contacting us for now');
+  let code = p.claim_code;
+  if (!code) {
+    code = 'hg-' + rand(8);
+    await ctx.env.DB.prepare('UPDATE projects SET claim_code = ? WHERE id = ?').bind(code, p.id).run();
+  }
+  const tag = `<meta name="heatgrid-claim" content="${code}">`;
+  if (!verify) return json({ code, tag, url: p.url });
+  const meta = await readSiteMeta(p.url);
+  if (!meta.ok) return err(422, meta.error);
+  if (meta.claim !== code) return err(422, `We couldn't find ${tag} on ${p.url} yet.`);
+  await ctx.env.DB.prepare('UPDATE projects SET maker_id = ?, claimed = 1, claim_code = NULL WHERE id = ?').bind(ctx.user.id, p.id).run();
+  await markMaker(ctx);
+  return json({ ok: true });
+}
+
+// ---------- admin bulk import of preloaded listings ----------
+async function uniqueSlug(db, name) {
+  let slug = slugify(name);
+  while (await db.prepare('SELECT 1 FROM projects WHERE slug = ?').bind(slug).first()) slug = `${slugify(name).slice(0, 34)}-${rand(2)}`;
+  return slug;
+}
+
+async function importSites(ctx, b) {
+  const db = ctx.env.DB;
+  const urls = (Array.isArray(b.urls) ? b.urls : String(b.urls || '').split(/\s+/)).filter(Boolean).slice(0, 25);
+  const out = [];
+  for (const raw of urls) {
+    const url = normalizeUrl(raw);
+    if (!url) { out.push({ url: raw, error: 'bad url' }); continue; }
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    if (await db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(host).first()) { out.push({ url, skipped: 'already listed' }); continue; }
+    const meta = await readSiteMeta(url);
+    if (!meta.ok) { out.push({ url, error: meta.error }); continue; }
+    const name = (meta.name || host.split('.')[0]).slice(0, 60);
+    const slug = await uniqueSlug(db, name);
+    await db.prepare(
+      `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at, claimed, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+    ).bind(slug, meta.url || url, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600), meta.icon, meta.image,
+      CATEGORIES.includes(b.category) ? b.category : guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`),
+      b.niche || null, SYSTEM_USER, rand(16), colorFor(host), now(), JSON.stringify([meta.url || url])).run();
+    out.push({ url, slug, name });
+  }
+  return out;
+}
+
+async function importPlaces(ctx, b) {
+  const db = ctx.env.DB;
+  const out = [];
+  for (const pl of (Array.isArray(b.places) ? b.places : []).slice(0, 50)) {
+    const name = String(pl.name || '').trim().slice(0, 80);
+    if (!name || !pl.address) { out.push({ name, error: 'name and address are required' }); continue; }
+    const site = pl.website ? normalizeUrl(pl.website) : null;
+    const slug = await uniqueSlug(db, `${name} ${pl.locality || ''}`);
+    const host = site ? new URL(site).hostname.replace(/^www\./, '') : `place-${slug}`;
+    if (await db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(host).first()) { out.push({ name, skipped: 'already listed' }); continue; }
+    const s = (v, n = 200) => (v == null ? null : String(v).slice(0, n));
+    await db.prepare(
+      `INSERT INTO projects (slug, url, host, name, tagline, description, category, niche, maker_id, webhook_secret, color, created_at, claimed,
+        kind, address, locality, region, postal_code, country, phone, facts, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'place', ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(slug, site || `https://heatgrid.invalid/${slug}`, host, name, s(pl.tagline, 140), s(pl.tagline, 600),
+      CATEGORIES.includes(pl.category) ? pl.category : 'Restaurant', b.niche || null, SYSTEM_USER, rand(16), colorFor(host), now(),
+      s(pl.address), s(pl.locality, 80), s(pl.region, 40), s(pl.postal_code, 20), s(pl.country, 40), s(pl.phone, 40),
+      JSON.stringify((pl.facts || []).slice(0, 8).map((f) => String(f).slice(0, 300))),
+      JSON.stringify((pl.sources || []).slice(0, 6).filter((u) => /^https:\/\//.test(u)))).run();
+    out.push({ name, slug });
+  }
+  return out;
+}
+
+// ---------- server-rendered pages for crawlers and AI assistants ----------
+async function withSsr(ctx, { title, description, head, body, status = 200 }) {
+  const page = await ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url)));
+  return new HTMLRewriter()
+    .on('title', { element(e) { if (title) e.setInnerContent(title); } })
+    .on('meta[name="description"]', { element(e) { if (description) e.setAttribute('content', description); } })
+    .on('head', { element(e) { e.append(head, { html: true }); } })
+    .on('main#app', { element(e) { e.setInnerContent(body, { html: true }); } })
+    .transform(new Response(page.body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, max-age=60' } }));
+}
+
+async function listPage(ctx, nicheSlug) {
+  const db = ctx.env.DB;
+  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  let n = null;
+  if (nicheSlug) {
+    n = await db.prepare('SELECT * FROM niches WHERE slug = ?').bind(nicheSlug).first();
+    if (!n) return withSsr(ctx, { title: `Not found · ${brand}`, head: '', body: '<h1>Not found</h1>', status: 404 });
+  }
+  const items = (await db.prepare(
+    `SELECT * FROM projects WHERE status = 'live' ${n ? 'AND niche = ?' : ''} ORDER BY (rank IS NULL), rank, created_at DESC LIMIT 200`
+  ).bind(...(n ? [n.slug] : [])).all()).results;
+  const title = n ? n.name : `${brand}: the free front page for AI-built apps`;
+  const path = n ? `/n/${n.slug}` : '/';
+  const opts = { title, intro: n ? (n.intro || n.description) : 'Every AI-built app listed here holds a tile; real engagement decides its size.', items, origin: ctx.url.origin, brand, path, updatedAt: items[0]?.scored_at };
+  return withSsr(ctx, { title: n ? `${n.name} · ${brand}` : null, description: opts.intro, head: listHead(opts), body: listHtml(opts) });
 }
 
 // ---------- auth ----------
@@ -457,6 +582,7 @@ async function go(ctx, slug) {
     "SELECT 1 FROM events WHERE project_id = ? AND visitor_id = ? AND type = 'click' AND created_at > ?"
   ).bind(p.id, ctx.visitorId, now() - DAY).first();
   if (!seen) await addEvent(ctx, p, 'click', { source: ctx.url.searchParams.get('via') || refererSource(ctx.req, ctx.url) });
+  if (p.kind === 'place' && p.host.startsWith('place-')) return new Response(null, { status: 302, headers: { location: mapsUrl(p), 'cache-control': 'no-store' } });
   const dest = new URL(p.url);
   dest.searchParams.set('ref', 'heatgrid');
   return new Response(null, { status: 302, headers: { location: dest.toString(), 'cache-control': 'no-store' } });
@@ -482,21 +608,33 @@ async function profilePage(ctx, slug) {
   if (!p) return new Response(page.body, { status: 404, headers: page.headers });
   const brand = ctx.env.BRAND_NAME || 'Heatgrid';
   const title = `${p.name} on ${brand}`;
-  const desc = p.tagline || `Discover ${p.name}, an AI-built app on ${brand}.`;
+  const desc = p.tagline || `Discover ${p.name} on ${brand}.`;
+  const total = (await ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live'").first()).n;
+  const ssrBody = projectHtml(p, { origin: ctx.url.origin, brand, total });
+  const ssrHead = projectHead(p, { origin: ctx.url.origin, brand });
   return new HTMLRewriter()
+    .on('main#app', { element(e) { e.setInnerContent(ssrBody, { html: true }); } })
     .on('title', { element(e) { e.setInnerContent(title); } })
     .on('meta[name="description"]', { element(e) { e.setAttribute('content', desc); } })
     .on('head', {
       element(e) {
         e.append(`<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
 <meta property="og:url" content="${esc(`${ctx.url.origin}/p/${p.slug}`)}">${p.image ? `<meta property="og:image" content="${esc(p.image)}">` : ''}
-<meta name="twitter:card" content="${p.image ? 'summary_large_image' : 'summary'}">`, { html: true });
+<meta name="twitter:card" content="${p.image ? 'summary_large_image' : 'summary'}">${ssrHead}`, { html: true });
       },
     })
-    .transform(page);
+    .transform(new Response(page.body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, max-age=60' } }));
 }
 
 // ---------- scoring ----------
+function rankAndTier(list) {
+  const earned = list.filter((p) => p.gpi > 0);
+  const tiers = assignTiers(earned);
+  for (const p of earned) Object.assign(p, tiers.get(p.id));
+  const rest = list.filter((p) => p.gpi <= 0).sort((a, b) => a.name.localeCompare(b.name));
+  rest.forEach((p, i) => { p.rank = earned.length + i + 1; p.tier = 1; });
+}
+
 export async function rebuild(env) {
   const db = env.DB;
   const t = now();
@@ -571,25 +709,29 @@ export async function rebuild(env) {
   }
 
   // Fresh projects sit in the launch lane; the rest compete on the grid.
-  const ranked = projects.filter((p) => t - p.created_at >= FRESH_MS);
-  const fresh = projects.filter((p) => t - p.created_at < FRESH_MS).sort((a, b) => b.created_at - a.created_at);
-  const tiers = assignTiers(ranked);
-  for (const p of ranked) Object.assign(p, tiers.get(p.id));
+  // Preloaded (unclaimed) listings skip the launch lane. Entries with no genuine points yet
+  // all start as equal pixels, after everyone who has earned some.
+  const isFresh = (p) => p.claimed !== 0 && t - p.created_at < FRESH_MS;
+  const ranked = projects.filter((p) => !isFresh(p));
+  const fresh = projects.filter(isFresh).sort((a, b) => b.created_at - a.created_at);
+  rankAndTier(ranked);
   for (const p of fresh) { p.rank = null; p.tier = 2; }
 
   const updates = projects.map((p) => db.prepare('UPDATE projects SET gpi = ?, rank = ?, tier = ?, breakdown = ?, scored_at = ? WHERE id = ?')
     .bind(p.gpi, p.rank ?? null, p.tier, p.breakdown, t, p.id));
   const tile = (p, extra = {}) => ({
     slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category,
-    niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo, ...extra,
+    niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo,
+    kind: p.kind || 'site', claimed: p.claimed !== 0, locality: p.locality, ...extra,
   });
   const snap = (key, list, lane, meta = {}) => db.prepare('INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?)')
     .bind(key, JSON.stringify({ niche: key, ...meta, updatedAt: t, grid: list, fresh: lane.map((p) => tile(p)) }), t);
   const sorted = [...ranked].sort((a, b) => a.rank - b.rank);
   updates.push(snap('_all', sorted.map((p) => tile(p)), fresh));
   for (const n of niches) {
-    const inN = sorted.filter((p) => p.niche === n.slug);
-    const nt = assignTiers(inN);
+    const inN = sorted.filter((p) => p.niche === n.slug).map((p) => ({ ...p }));
+    rankAndTier(inN);
+    const nt = new Map(inN.map((p) => [p.id, { rank: p.rank, tier: p.tier }]));
     updates.push(snap(n.slug, inN.map((p) => tile(p, nt.get(p.id))), fresh.filter((p) => p.niche === n.slug), { name: n.name }));
   }
   // D1 batches are limited in size; send in chunks.
@@ -607,7 +749,7 @@ export default {
   async fetch(req, env, ectx) {
     const url = new URL(req.url);
     const path = url.pathname;
-    const isApp = path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/go/') || path.startsWith('/p/') || path.startsWith('/badge/') || path.startsWith('/n/');
+    const isApp = path === '/' || path === '/sitemap.xml' || path === '/robots.txt' || path === '/llms.txt' || path.startsWith('/api/') || path.startsWith('/auth/') || path.startsWith('/go/') || path.startsWith('/p/') || path.startsWith('/badge/') || path.startsWith('/n/');
     if (!isApp) return env.ASSETS.fetch(req);
     // Same-origin check for state-changing requests (webhooks are the exception).
     if (req.method !== 'GET' && !path.startsWith('/api/hook/')) {
@@ -619,7 +761,18 @@ export default {
     let res;
     try {
       let m;
-      if (path === '/api/config') res = await apiConfig(ctx);
+      if (path === '/') res = await listPage(ctx, ctx.niche);
+      else if (path === '/robots.txt') res = new Response(robots(url.origin), { headers: { 'content-type': 'text/plain' } });
+      else if (path === '/sitemap.xml') {
+        const ps = (await env.DB.prepare("SELECT slug, scored_at, created_at FROM projects WHERE status = 'live'").all()).results;
+        const ns = (await env.DB.prepare('SELECT slug FROM niches').all()).results;
+        res = new Response(sitemap(url.origin, ps, ns), { headers: { 'content-type': 'application/xml' } });
+      } else if (path === '/llms.txt') {
+        const ns = (await env.DB.prepare('SELECT slug, name, intro FROM niches ORDER BY name').all()).results;
+        const top = (await env.DB.prepare("SELECT slug, name, tagline, category FROM projects WHERE status = 'live' AND rank IS NOT NULL ORDER BY rank LIMIT 30").all()).results;
+        res = new Response(llmsTxt(url.origin, env.BRAND_NAME || 'Heatgrid', ns, top), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+      }
+      else if (path === '/api/config') res = await apiConfig(ctx);
       else if (path === '/api/grid') res = await apiGrid(ctx);
       else if (path === '/api/me') res = await apiMe(ctx);
       else if (path === '/api/human' && req.method === 'POST') res = await apiHuman(ctx);
@@ -634,7 +787,8 @@ export default {
       else if ((m = path.match(/^\/go\/([a-z0-9-]+)$/))) res = await go(ctx, m[1]);
       else if ((m = path.match(/^\/badge\/([a-z0-9-]+)\.svg$/))) res = await badge(ctx, m[1]);
       else if ((m = path.match(/^\/p\/([a-z0-9-]+)\/?$/))) res = await profilePage(ctx, m[1]);
-      else if (path.startsWith('/n/')) res = await env.ASSETS.fetch(new Request(new URL('/index.html', url)));
+      else if ((m = path.match(/^\/n\/([a-z0-9-]+)\/?$/))) res = await listPage(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/claim\/([a-z0-9-]+)(\/verify)?$/)) && req.method === 'POST') res = await apiClaim(ctx, m[1], !!m[2]);
       else if (path.startsWith('/auth/')) res = await auth(ctx, path);
       else res = err(404, 'Not found');
     } catch (e) {

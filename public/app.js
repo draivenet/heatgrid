@@ -117,13 +117,20 @@ async function viewProfile(slug) {
           <div><strong>${(b.counts?.share || 0) + (b.counts?.reshare || 0)}</strong><small>Shared visits</small></div>
           <div><strong>${b.counts?.save || 0}</strong><small>Saves</small></div></div>
         <div class="row">
-          <a class="btn em" href="${goHref}" id="visit" rel="noopener">Visit ${esc(p.host)}</a>
+          <a class="btn em" href="${goHref}" id="visit" rel="noopener">${p.kind === 'place' ? (p.hasWebsite ? 'Visit website' : 'Open in Google Maps') : 'Visit ' + esc(p.host)}</a>
+          ${p.kind === 'place' && p.hasWebsite ? `<a class="btn ghost" href="${esc(p.mapsUrl)}" target="_blank" rel="noopener">Google Maps</a>` : ''}
           <button class="btn" type="button" id="up" aria-pressed="${!!p.upvoted}">${p.upvoted ? 'Upvoted' : 'Upvote'}</button>
           <button class="btn" type="button" id="sv" aria-pressed="${!!p.saved}">${p.saved ? 'Saved' : 'Save'}</button>
           <button class="btn ghost" type="button" id="sh">Share</button></div>
         <div id="sharebox"></div>
         ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="${esc(p.name)} preview" onerror="this.remove()">` : ''}
         ${p.description && p.description !== p.tagline ? `<p>${esc(p.description)}</p>` : ''}
+        ${p.kind === 'place' ? `<div class="box"><h3>Details</h3><p>${esc(p.fullAddress)}${p.phone ? `<br>${esc(p.phone)}` : ''}</p>
+          ${p.facts.length ? `<ul>${p.facts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+          <p class="muted">Reviews and opening hours: <a href="${esc(p.mapsUrl)}" target="_blank" rel="noopener">see it on Google Maps</a>.</p></div>` : ''}
+        ${p.sources.length ? `<p class="muted">Sources: ${p.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="nofollow noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`).join(', ')}</p>` : ''}
+        ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">We added this listing from public information. Claim it free to manage it, get your share link and badge, and count signups.</p>
+          ${p.kind === 'place' && !p.hasWebsite ? '<p class="muted">Claiming places without a website is coming soon.</p>' : '<div class="row"><button class="btn" type="button" id="claim">Claim this listing</button></div>'}</div>` : ''}
         <p class="muted">${esc(p.category)}${p.forSale ? ' · Listed for sale, open to offers' : ''}${p.isDemo ? ' · Demo listing' : ''}</p>
       </div>
       <div>
@@ -155,6 +162,20 @@ async function viewProfile(slug) {
     const s = await api(`/api/share/${slug}`, { method: 'POST', body: {} });
     $('#sharebox').innerHTML = shareBox(p, s);
     bindCopy($('#sharebox'));
+  };
+  const cb = $('#claim');
+  if (cb) cb.onclick = async () => {
+    if (!ME.user) return signIn(location.pathname);
+    try {
+      const c = await api(`/api/claim/${slug}`, { method: 'POST', body: {} });
+      $('#claimbox').innerHTML = `<h3>Claim ${esc(p.name)}</h3><p>Add this tag inside the &lt;head&gt; of ${esc(c.url)}, publish, then press Verify.</p>
+        <pre>${esc(c.tag)}</pre><div class="row"><button class="btn ghost" type="button" data-copy="${esc(c.tag)}">Copy tag</button><button class="btn" type="button" id="verify">Verify</button></div><p class="muted" id="cmsg"></p>`;
+      bindCopy($('#claimbox'));
+      $('#verify').onclick = async () => {
+        try { await api(`/api/claim/${slug}/verify`, { method: 'POST', body: {} }); toast('Claimed. It is yours now.'); ME = await api('/api/me'); renderNav(); viewProfile(slug); }
+        catch (e) { $('#cmsg').textContent = e.message; }
+      };
+    } catch (e) { toast(e.message); }
   };
   if (p.isMaker) {
     const s = await api(`/api/share/${slug}`, { method: 'POST', body: {} });
@@ -217,14 +238,30 @@ async function viewAdmin() {
     ${d.held.length ? `<table><tr><th>Project</th><th>Type</th><th>Count</th><th></th></tr>${d.held.map((h) => `<tr><td><a href="/p/${esc(h.slug)}" data-nav>${esc(h.name)}</a></td><td>${esc(h.type)}</td><td>${h.n}</td><td><button class="btn" data-h="${esc(h.slug)}" data-a="approve">Count them</button> <button class="btn ghost" data-h="${esc(h.slug)}" data-a="reject">Reject</button></td></tr>`).join('')}</table>` : '<p class="muted">Nothing on hold.</p>'}
     <h2 class="sec">Latest listings</h2>
     <table><tr><th>Project</th><th>Site</th><th>GPI</th><th>Status</th><th></th></tr>${d.latest.map((p) => `<tr><td><a href="/p/${esc(p.slug)}" data-nav>${esc(p.name)}</a></td><td>${esc(p.host)}</td><td>${p.gpi}</td><td>${esc(p.status)}</td><td><button class="btn ghost" data-p="${esc(p.slug)}" data-s="${p.status === 'live' ? 'hidden' : 'live'}">${p.status === 'live' ? 'Hide' : 'Show'}</button></td></tr>`).join('')}</table>
+    <form class="box" id="imps"><h3>Preload sites</h3><p class="muted">One public URL per line (up to 25 at a time). They're listed as unclaimed, with no engagement, until the owner claims them.</p>
+      <textarea name="urls" aria-label="URLs" placeholder="https://example.com"></textarea>
+      <label for="i-niche">Niche (optional)</label><input type="text" id="i-niche" name="niche" placeholder="leave empty for the main grid">
+      <div class="row"><button class="btn" type="submit">Import sites</button></div><pre id="impsout" hidden></pre></form>
+    <form class="box" id="impp"><h3>Preload places</h3><p class="muted">JSON array of places: name, address, locality, region, postal_code, country, phone, website, tagline, category, facts[], sources[]. Facts must come from the listed public sources.</p>
+      <textarea name="places" aria-label="Places JSON" style="min-height:160px"></textarea>
+      <label for="p-niche">Niche</label><input type="text" id="p-niche" name="niche" required>
+      <div class="row"><button class="btn" type="submit">Import places</button></div><pre id="imppout" hidden></pre></form>
     <form class="box" id="niche"><h3>Add a niche</h3><p class="muted">A niche gets its own grid at /n/slug, or at slug.yourdomain once a domain is set.</p>
       <label for="n-slug">Slug</label><input type="text" id="n-slug" name="slug" placeholder="games" pattern="[a-z0-9-]{2,30}" required>
       <label for="n-name">Name</label><input type="text" id="n-name" name="name" placeholder="AI games" required>
-      <label for="n-desc">Description</label><input type="text" id="n-desc" name="description">
+      <label for="n-desc">Short description</label><input type="text" id="n-desc" name="description">
+      <label for="n-intro">Intro paragraph (factual, shown to search engines and AI assistants)</label><textarea id="n-intro" name="intro" style="font-family:inherit;font-size:16px"></textarea>
+      <label for="n-kind">Kind</label><select id="n-kind" name="kind"><option value="apps">Apps and websites</option><option value="places">Local places</option></select>
       <div class="row"><button class="btn" type="submit">Add niche</button><button class="btn ghost" type="button" id="rescore">Rescore now</button></div></form>`;
   app.querySelectorAll('[data-h]').forEach((b) => b.onclick = async () => { await api('/api/admin/held', { method: 'POST', body: { slug: b.dataset.h, action: b.dataset.a } }); viewAdmin(); });
   app.querySelectorAll('[data-p]').forEach((b) => b.onclick = async () => { await api('/api/admin/project', { method: 'POST', body: { slug: b.dataset.p, status: b.dataset.s } }); viewAdmin(); });
   $('#niche').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/admin/niche', { method: 'POST', body: Object.fromEntries(f) }); CFG = await api('/api/config'); toast('Niche added'); };
+  $('#imps').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); const o = $('#impsout'); o.hidden = false; o.textContent = 'Importing…';
+    try { const r = await api('/api/admin/import-sites', { method: 'POST', body: { urls: f.get('urls'), niche: f.get('niche') || null } }); o.textContent = JSON.stringify(r.results, null, 2); } catch (er) { o.textContent = er.message; } };
+  $('#impp').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); const o = $('#imppout'); o.hidden = false;
+    let places; try { places = JSON.parse(f.get('places')); } catch { o.textContent = 'That is not valid JSON'; return; }
+    o.textContent = 'Importing…';
+    try { const r = await api('/api/admin/import-places', { method: 'POST', body: { places, niche: f.get('niche') } }); o.textContent = JSON.stringify(r.results, null, 2); } catch (er) { o.textContent = er.message; } };
   $('#rescore').onclick = async () => { await api('/api/admin/rescore', { method: 'POST', body: {} }); toast('Rescored'); };
 }
 
