@@ -568,8 +568,9 @@ async function overpass(query, origin) {
   for (const ep of OVERPASS) {
     try {
       const r = await fetch(ep, { method: 'POST', body: new URLSearchParams({ data: query }), headers: { 'user-agent': `Heatgrid/1.0 (+${origin}/methodology)`, accept: 'application/json' } });
-      if (r.ok) return (await r.json()).elements || [];
-      last = `${ep} answered ${r.status}`;
+      const text = await r.text();
+      if (r.ok && text.trimStart().startsWith('{')) return JSON.parse(text).elements || [];
+      last = `${ep} answered ${r.status}: ${text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').slice(0, 160)}`;
     } catch (e) { last = String(e); }
   }
   throw new Error(last);
@@ -600,6 +601,10 @@ async function importOsm(ctx, b) {
   const existing = (await db.prepare('SELECT * FROM projects WHERE niche = ?').bind(slugN).all()).results;
   const out = { niche: slugN, path: `/${city}/${cat}`, source: used, found: places.length, added: 0, updated: 0, items: [] };
   const stmts = [];
+  // Load slugs and hosts once, so a big import stays within the Worker's request limits.
+  const taken = new Set((await db.prepare('SELECT slug FROM projects').all()).results.map((r) => r.slug));
+  const hosts = new Set((await db.prepare('SELECT host FROM projects').all()).results.map((r) => r.host));
+  const freeSlug = (name) => { let s = slugify(name); while (taken.has(s)) s = `${slugify(name).slice(0, 34)}-${rand(2)}`; taken.add(s); return s; };
   for (const pl of places) {
     const match = existing.find((x) => samePlace({ name: x.name, phone: x.phone, osm: x.osm }, pl));
     const site = pl.website ? normalizeUrl(pl.website) : null;
@@ -614,10 +619,11 @@ async function importOsm(ctx, b) {
       out.updated++; out.items.push({ name: pl.name, slug: match.slug, merged: true });
       continue;
     }
-    const slug = await uniqueSlug(db, pl.name);
+    const slug = freeSlug(pl.name);
     let host = site ? new URL(site).hostname.replace(/^www\./, '') : `place-${slug}`;
     // Chains share one website; keep each location's listing separate.
-    if (site && await db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(host).first()) host = `place-${slug}`;
+    if (hosts.has(host)) host = `place-${slug}`;
+    hosts.add(host);
     const tagline = `${CATS[cat].single}${pl.address ? ` on ${pl.address.replace(/^\d+[a-z]?\s+/i, '')}` : ''} in ${c.name}`;
     stmts.push(db.prepare(
       `INSERT INTO projects (slug, url, host, name, tagline, description, category, niche, maker_id, webhook_secret, color, created_at, claimed,
@@ -1022,8 +1028,8 @@ export default {
       else if (path.startsWith('/auth/')) res = await auth(ctx, path);
       else res = err(404, 'Not found');
     } catch (e) {
-      console.error(e);
-      res = err(500, 'Something went wrong');
+      console.error(path, e?.stack || e);
+      res = err(500, ctx.user?.is_admin ? `Something went wrong: ${e?.message || e}` : 'Something went wrong');
     }
     return finish(ctx, res);
   },
