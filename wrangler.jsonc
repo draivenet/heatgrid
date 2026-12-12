@@ -19,6 +19,8 @@
     // Set once a real domain is chosen; niches then live at <niche>.<ROOT_DOMAIN>.
     "ROOT_DOMAIN": "",
     // Comma-separated GitHub logins that can open /admin.
-    "ADMIN_LOGINS": "draivenet"
+    "ADMIN_LOGINS": "draivenet",
+    // Public id of the "Heatgrid dev" GitHub OAuth app. The secret is set in Cloudflare as GITHUB_CLIENT_SECRET.
+    "GITHUB_CLIENT_ID": "Ov23li5gmEuwBxsO5wxh"
   }
 }
