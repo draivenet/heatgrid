@@ -606,7 +606,8 @@ async function importOsm(ctx, b) {
   const hosts = new Set((await db.prepare('SELECT host FROM projects').all()).results.map((r) => r.host));
   const freeSlug = (name) => { let s = slugify(name); while (taken.has(s)) s = `${slugify(name).slice(0, 34)}-${rand(2)}`; taken.add(s); return s; };
   for (const pl of places) {
-    const match = existing.find((x) => samePlace({ name: x.name, phone: x.phone, osm: x.osm }, pl));
+    // Listings already tied to OpenStreetMap match only by their OSM id, so chain locations stay separate.
+    const match = existing.find((x) => (x.osm ? x.osm === pl.osm : samePlace({ name: x.name, phone: x.phone }, pl)));
     const site = pl.website ? normalizeUrl(pl.website) : null;
     const osmUrl = `https://www.openstreetmap.org/${pl.osm}`;
     if (match) {
@@ -632,7 +633,6 @@ async function importOsm(ctx, b) {
     ).bind(slug, site || `https://heatgrid.invalid/${slug}`, host, pl.name, tagline, tagline, cat === 'pizza' || cat === 'brunch' || cat === 'coffee' ? 'Restaurant' : 'Other',
       slugN, SYSTEM_USER, rand(16), colorFor(host), now(), pl.address, pl.locality, pl.region, pl.postal_code, pl.country, pl.phone,
       JSON.stringify(pl.facts), JSON.stringify([osmUrl]), pl.lat, pl.lon, pl.osm, pl.hours, pl.menu_url, pl.neighborhood));
-    existing.push({ name: pl.name, phone: pl.phone, osm: pl.osm, slug });
     out.added++; out.items.push({ name: pl.name, slug });
   }
   for (let i = 0; i < stmts.length; i += 40) await db.batch(stmts.slice(i, i + 40));
