@@ -143,7 +143,8 @@ export function score(events, { now = Date.now(), actors = new Map(), maker = nu
     bySignal[it.type] += p;
     S += p;
   }
-  return { S, gpi: gpiFromPoints(S), bySignal, counts, discounted };
+  const people = [...perActor.values()].filter((a) => a.total > 0).length;
+  return { S, gpi: gpiFromPoints(S), bySignal, counts, discounted, people };
 }
 
 export const gpiFromPoints = (S) => Math.round(100 * Math.log10(1 + Math.max(0, S)));

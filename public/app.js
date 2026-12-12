@@ -100,7 +100,7 @@ async function viewCategory(city, cat) {
     const q = filter.q.toLowerCase();
     const list = data.grid.filter((p) => !q || `${p.name} ${p.address || ''}`.toLowerCase().includes(q));
     $('#grid').innerHTML = list.map((p) => tile(p)).join('') || '<p style="color:#fff;padding:12px;grid-column:1/-1">No places match.</p>';
-    $('#ranked').innerHTML = list.map((p) => `<li><a href="${esc(p.path)}" data-nav>${esc(p.name)}</a>${p.address ? ` <span class="muted">${esc(p.address)}</span>` : ''}</li>`).join('');
+    $('#ranked').innerHTML = list.map((p) => `<li><a href="${esc(p.path)}" data-nav><b>${esc(p.name)}</b></a>${p.neighborhood ? ` <span class="tag">${esc(p.neighborhood)}</span>` : ''}${p.address ? ` <span class="muted">${esc(p.address)}</span>` : ''}${p.reason ? `<br><small class="muted">${esc(p.reason)}</small>` : ''}</li>`).join('');
   };
   app.innerHTML = `
     <p class="crumbs"><a href="/">Home</a> › <a href="/${esc(city)}">${esc(c.name)}</a> › ${esc(CFG.cats[cat].name)}</p>
@@ -158,7 +158,8 @@ async function viewProfile(slug) {
           <button class="btn ghost" type="button" id="sh">Share</button></div>
         <div id="sharebox"></div>
         ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="${esc(p.name)} preview" onerror="this.remove()">` : ''}
-        ${p.description && p.description !== p.tagline ? `<p>${esc(p.description)}</p>` : ''}
+        ${place && p.summary ? `<p>${esc(p.summary)}</p>` : p.description && p.description !== p.tagline ? `<p>${esc(p.description)}</p>` : ''}
+        ${place && p.reason ? `<div class="box"><h3>Why it ranks here</h3><p>${esc(p.reason)}</p>${(p.leads || []).length ? `<ul>${p.leads.map((l) => `<li><strong>${esc(l)}</strong></li>`).join('')}</ul>` : ''}</div>` : ''}
         ${place ? `<div class="box"><h3>Details</h3><dl class="facts">
           <dt>Address</dt><dd>${esc(p.fullAddress)}</dd>
           ${p.neighborhood ? `<dt>Neighborhood</dt><dd>${esc(p.neighborhood)}</dd>` : ''}
@@ -176,6 +177,7 @@ async function viewProfile(slug) {
       <div>
         <div class="box"><h3>Genuine points, last 30 days</h3>
           <div class="bars">${sig.map((k) => `<div><span>${esc(CFG.labels[k])}</span><i style="width:${((b.bySignal?.[k] || 0) / max * 100).toFixed(1)}%"></i><em>${Math.round(b.bySignal?.[k] || 0)}</em></div>`).join('')}</div>
+          ${place && p.activity ? `<h3 style="margin-top:16px">Recorded in the last 30 days</h3><table class="counts">${sig.map((k) => `<tr><td>${esc(CFG.labels[k])}</td><td>${p.activity.counts[k] || 0}</td></tr>`).join('')}<tr><td>Unique visitors</td><td>${p.activity.visitors || 0}</td></tr></table>` : ''}
           ${b.held ? `<p class="muted">${b.held} recent actions are on hold for review after an unusual spike.</p>` : ''}
           <p class="muted">Points are weighted by how genuine each person looks and halve every 7 days. Scores update hourly. <a href="/methodology">How the ranking works</a></p></div>
         <div id="makerbox"></div>
@@ -297,6 +299,8 @@ async function viewAdmin() {
       <label for="o-city">City</label><select id="o-city" name="city">${Object.entries(CFG.cities).map(([k, c]) => `<option value="${esc(k)}">${esc(c.name)}</option>`).join('')}</select>
       <label for="o-cat">Category</label><select id="o-cat" name="category"><option value="*">All categories</option>${Object.entries(CFG.cats).map(([k, c]) => `<option value="${esc(k)}">${esc(c.name)}</option>`).join('')}</select>
       <div class="row"><button class="btn" type="submit">Import</button></div><pre id="osmout" hidden></pre></form>
+    <div class="box"><h3>Neighborhoods</h3><p class="muted">Tags each place with the nearest OpenStreetMap neighborhood within 1.5 km, where it has none.</p>
+      <div class="row"><button class="btn" type="button" id="areas">Load neighborhoods for Daytona Beach</button></div><pre id="areasout" hidden></pre></div>
     <form class="box" id="imps"><h3>Preload sites</h3><p class="muted">One public URL per line (up to 25 at a time). They're listed as unclaimed, with no engagement, until the owner claims them.</p>
       <textarea name="urls" aria-label="URLs" placeholder="https://example.com"></textarea>
       <label for="i-niche">Niche (optional)</label><input type="text" id="i-niche" name="niche" placeholder="leave empty for the main grid">
@@ -335,6 +339,15 @@ async function viewAdmin() {
       o.textContent = lines.join('\n');
     }
     CFG = await api('/api/config');
+  };
+  $('#areas').onclick = async () => {
+    const o = $('#areasout'); o.hidden = false; o.textContent = 'Asking OpenStreetMap…';
+    try {
+      const q = '[out:json][timeout:25];node["place"~"^(neighbourhood|suburb|quarter)$"](29.10,-81.15,29.30,-80.95);out tags 200;';
+      const ov = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: new URLSearchParams({ data: q }) }).then((x) => x.json());
+      const r = await api('/api/admin/import-areas', { method: 'POST', body: { city: 'daytona-beach', elements: ov.elements || [] } });
+      o.textContent = JSON.stringify(r);
+    } catch (er) { o.textContent = er.message; }
   };
   $('#rescore').onclick = async () => { await api('/api/admin/rescore', { method: 'POST', body: {} }); toast('Rescored'); };
 }

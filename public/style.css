@@ -93,3 +93,6 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px
 dl.facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;margin:0 0 8px}dl.facts dt{font-weight:600}dl.facts dd{margin:0}
 img.qr{background:#fff;padding:6px;border:2px solid var(--line)}
 ol.ranked li{margin:4px 0}
+.tag{display:inline-block;background:var(--pink);color:var(--dark);font-size:13px;padding:0 6px;margin-left:4px}
+table.counts{width:100%;border-collapse:collapse}table.counts td{padding:2px 0;border-bottom:1px solid var(--line)}table.counts td+td{text-align:right}
+ol.placelist h3{margin:14px 0 2px}ol.placelist p{margin:2px 0}

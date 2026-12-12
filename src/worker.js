@@ -2,7 +2,7 @@ import { score, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY,
 import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
 import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
-  cityHtml, cityHead, homeHtml, homeHead, methodologyHtml,
+  cityHtml, cityHead, homeHtml, homeHead, methodologyHtml, rankReason, placeSummary, leaders, activityOf,
 } from './seo.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
 import qrcode from 'qrcode-generator';
@@ -189,6 +189,17 @@ function publicProject(p) {
   };
 }
 
+// Plain-text summary, rank reason and category leads for a local place.
+async function placeExtras(env, p, n) {
+  if (!n?.city || !CATS[n.category]) return { leads: [] };
+  const cityName = CITIES[n.city]?.name;
+  const noun = CATS[n.category].noun;
+  const items = (await env.DB.prepare("SELECT id, slug, name, breakdown FROM projects WHERE status = 'live' AND niche = ?").bind(n.slug).all()).results;
+  const leads = leaders(items.map((x) => ({ ...x, path: placePath(n.city, n.category, x.slug) })), { noun, cityName, asOf: p.scored_at }).filter((l) => l.p.id === p.id);
+  return { cityName, noun, cat: n.category, total: items.length, leads,
+    summary: placeSummary(p, { cat: n.category, cityName }), reason: rankReason(p, { total: items.length, noun, asOf: p.scored_at }) };
+}
+
 // Where a listing lives: /<city>/<category>/<slug> for local places, /p/<slug> otherwise.
 async function nicheOf(env, slug) {
   return slug ? env.DB.prepare('SELECT * FROM niches WHERE slug = ?').bind(slug).first() : null;
@@ -206,6 +217,10 @@ async function apiProject(ctx, slug) {
   out.totalProjects = total.n;
   out.path = pathOf(p, n);
   out.nicheName = n?.name || null;
+  if (p.kind === 'place') {
+    const x = await placeExtras(ctx.env, p, n);
+    Object.assign(out, { summary: x.summary, reason: x.reason, leads: x.leads.map((l) => l.text), activity: activityOf(p) });
+  }
   out.city = n?.city || null;
   out.cat = n?.category || null;
   out.isMaker = !!ctx.user && ctx.user.id === p.maker_id;
@@ -476,6 +491,23 @@ async function apiAdmin(ctx, path, waitUntil) {
     waitUntil(rebuild(ctx.env));
     return json(r, r.error ? 400 : 200);
   }
+  if (path === '/api/admin/import-areas' && ctx.req.method === 'POST') {
+    // Body: { city, elements } with OpenStreetMap place=neighbourhood|suburb|quarter nodes.
+    // Each place without a neighborhood gets the nearest one within 1.5 km.
+    if (!CITIES[b.city]) return err(400, 'Unknown city');
+    const areas = (Array.isArray(b.elements) ? b.elements : []).filter((e) => e.tags?.name && typeof e.lat === 'number').map((e) => ({ name: e.tags.name, lat: e.lat, lon: e.lon }));
+    const places = (await db.prepare("SELECT p.id, p.lat, p.lon FROM projects p JOIN niches n ON n.slug = p.niche WHERE n.city = ? AND p.lat IS NOT NULL AND (p.neighborhood IS NULL OR p.neighborhood = '')").bind(b.city).all()).results;
+    const km = (a, c) => { const r = Math.PI / 180, x = (c.lon - a.lon) * r * Math.cos(((a.lat + c.lat) / 2) * r), y = (c.lat - a.lat) * r; return 6371 * Math.hypot(x, y); };
+    const stmts = [];
+    for (const p of places) {
+      let best = null, d = 1.5;
+      for (const a of areas) { const k = km(p, a); if (k < d) { d = k; best = a; } }
+      if (best) stmts.push(db.prepare('UPDATE projects SET neighborhood = ? WHERE id = ?').bind(best.name.slice(0, 60), p.id));
+    }
+    for (let i = 0; i < stmts.length; i += 40) await db.batch(stmts.slice(i, i + 40));
+    waitUntil(rebuild(ctx.env));
+    return json({ areas: areas.length, places: places.length, assigned: stmts.length });
+  }
   if (path === '/api/admin/rescore' && ctx.req.method === 'POST') {
     await rebuild(ctx.env);
     return json({ ok: true });
@@ -677,6 +709,7 @@ async function categoryPage(ctx, city, cat) {
   const c = CITIES[city];
   const opts = { title: n.name, intro: n.intro || n.description, items, origin: ctx.url.origin, brand, path: `/${city}/${cat}`, updatedAt: items[0]?.scored_at,
     noun: CATS[cat].noun, cityName: c.name, cityPath: `/${city}`, cat };
+  opts.updatedAt = items.reduce((m, p) => Math.max(m, p.scored_at || 0), 0) || undefined;
   return withSsr(ctx, { title: `${n.name} · ${brand}`, description: `${items.length} ${CATS[cat].noun} in ${c.name}, ranked by genuine local engagement. Updated hourly.`, head: listHead(opts), body: listHtml(opts) });
 }
 
@@ -813,7 +846,8 @@ async function profilePage(ctx, slug) {
   const path = pathOf(p, n);
   const total = (await (n ? ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live' AND niche = ?").bind(n.slug)
     : ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live'")).first()).n;
-  const ssrBody = projectHtml(p, { brand, total, path, nicheName: n?.name, cityName: n?.city ? CITIES[n.city]?.name : null });
+  const x = p.kind === 'place' ? await placeExtras(ctx.env, p, n) : { leads: [] };
+  const ssrBody = projectHtml(p, { brand, total, path, nicheName: n?.name, cityName: n?.city ? CITIES[n.city]?.name : null, cat: n?.category, noun: x.noun, leads: x.leads });
   const ssrHead = projectHead(p, { origin: ctx.url.origin, brand, path, cat: n?.category });
   return new HTMLRewriter()
     .on('main#app', { element(e) { e.setInnerContent(ssrBody, { html: true }); } })
@@ -895,6 +929,8 @@ export async function rebuild(env) {
     if (!makers.has(m.user_id)) makers.set(m.user_id, { userIds: new Set([m.user_id]), visitorIds: new Set(), ipHashes: new Set() });
     makers.get(m.user_id)[m.kind === 'ip' ? 'ipHashes' : 'visitorIds'].add(m.value);
   }
+  const visitors = new Map((await db.prepare('SELECT project_id, COUNT(DISTINCT visitor_id) n FROM views WHERE day >= ? GROUP BY project_id')
+    .bind(dayOf(t) - WINDOW_DAYS).all()).results.map((r) => [r.project_id, r.n]));
   const evByProject = new Map();
   for (const e of events) {
     if (!evByProject.has(e.project_id)) evByProject.set(e.project_id, []);
@@ -909,7 +945,7 @@ export async function rebuild(env) {
     const maker = makers.get(p.maker_id) || { userIds: new Set([p.maker_id]), visitorIds: new Set(), ipHashes: new Set() };
     const r = score(evByProject.get(p.id) || [], { now: t, actors, maker });
     p.gpi = r.gpi;
-    p.breakdown = JSON.stringify({ S: Math.round(r.S * 10) / 10, bySignal: r.bySignal, counts: r.counts, discounted: r.discounted, held: held.get(p.id) || 0 });
+    p.breakdown = JSON.stringify({ S: Math.round(r.S * 10) / 10, bySignal: r.bySignal, counts: r.counts, discounted: r.discounted, held: held.get(p.id) || 0, people: r.people, visitors: visitors.get(p.id) || 0 });
   }
 
   // Fresh projects sit in the launch lane; the rest compete on the grid.
@@ -933,7 +969,7 @@ export async function rebuild(env) {
   const tile = (p, extra = {}) => ({
     slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category,
     niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo,
-    kind: p.kind || 'site', claimed: p.claimed !== 0, locality: p.locality, address: p.address,
+    kind: p.kind || 'site', claimed: p.claimed !== 0, locality: p.locality, address: p.address, neighborhood: p.neighborhood,
     path: pathOf(p, nicheBy.get(p.niche)), ...extra,
   });
   const snap = (key, list, lane, meta = {}) => db.prepare('INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?)')
@@ -946,7 +982,8 @@ export async function rebuild(env) {
   updates.push(snap('_all', apps.map((p) => tile(p, at.get(p.id))), fresh.filter((p) => p.kind !== 'place')));
   for (const n of niches) {
     const inN = sorted.filter((p) => p.niche === n.slug).sort((a, b) => a.rank - b.rank);
-    updates.push(snap(n.slug, inN.map((p) => tile(p)), fresh.filter((p) => p.niche === n.slug), { name: n.name, city: n.city, category: n.category }));
+    const noun = CATS[n.category]?.noun;
+    updates.push(snap(n.slug, inN.map((p) => tile(p, noun ? { reason: rankReason({ ...p, scored_at: t }, { total: inN.length, noun, asOf: t }) } : {})), fresh.filter((p) => p.niche === n.slug), { name: n.name, city: n.city, category: n.category }));
   }
   // D1 batches are limited in size; send in chunks.
   for (let i = 0; i < updates.length; i += 50) await db.batch(updates.slice(i, i + 50));

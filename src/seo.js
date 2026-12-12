@@ -48,7 +48,7 @@ function placeLd(p, url, cat) {
   };
 }
 
-export function projectHtml(p, { brand, total, path, nicheName, cityName }) {
+export function projectHtml(p, { brand, total, path, nicheName, cityName, cat, noun, leads = [] }) {
   const facts = factsFor(p);
   const sources = arr(p.sources);
   const place = p.kind === 'place';
@@ -60,7 +60,12 @@ export function projectHtml(p, { brand, total, path, nicheName, cityName }) {
   return `<article class="ssr">
 <h1>${esc(p.name)}</h1>
 ${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}
-<p>${esc(rankLine)} Rankings come from what real people do: calling, asking for directions, sharing, saving and coming back. Placement is never sold.</p>
+${place ? `<h2>About</h2><p>${esc(placeSummary(p, { cat, cityName }))}</p>` : ''}
+<h2>Why it ranks here</h2>
+<p>${esc(place && noun ? rankReason(p, { total, noun, asOf: p.scored_at }) : rankLine)} Rankings come from what real people do: calling, asking for directions, sharing, saving and coming back. Placement is never sold.</p>
+${leads.length ? `<ul>${leads.map((l) => `<li><strong>${esc(l.text)}</strong></li>`).join('')}</ul>` : ''}
+${place ? activityTable(p) : ''}
+<h2>Details</h2>
 <dl>
 ${place ? `<dt>Address</dt><dd>${esc(placeAddress(p))}</dd>` : `<dt>Website</dt><dd>${esc(p.host)}</dd>`}
 ${p.neighborhood ? `<dt>Neighborhood</dt><dd>${esc(p.neighborhood)}</dd>` : ''}
@@ -85,6 +90,14 @@ export function projectHead(p, { origin, brand, path, cat }) {
   return ld(body) + `<link rel="canonical" href="${esc(url)}">`;
 }
 
+function activityTable(p) {
+  const a = activityOf(p);
+  return `<h2>Activity in the last 30 days</h2>
+<table><tr><th>Recorded action</th><th>Count</th></tr>${ACTIVITY_ORDER.map((k) => `<tr><td>${esc(NOUNS[k][1][0].toUpperCase() + NOUNS[k][1].slice(1))}</td><td>${a.counts[k] || 0}</td></tr>`).join('')}
+<tr><td>Unique visitors to this page</td><td>${a.visitors}</td></tr></table>
+<p class="muted">Counts as of ${esc(isoDate(p.scored_at || Date.now()))}, updated hourly. Raw counts before weighting; search engine and preview bots are excluded. See <a href="/methodology">how points are weighted</a>.</p>`;
+}
+
 const faq = (brand, noun, cityName) => [
   [`How are these ${noun} ranked?`, `${brand} ranks each place by its Genuine Popularity Index: what real people did in the last 30 days, such as calling, asking for directions, opening the menu, sharing, saving and coming back. Each action is weighted by how genuine the person looks, and placement cannot be bought.`],
   ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days, so the list shows what is popular now.'],
@@ -92,12 +105,21 @@ const faq = (brand, noun, cityName) => [
   [`Can a business in ${cityName || 'the city'} pay to rank higher?`, 'No. Owners can claim their listing and share it, and people who arrive through those links count like any other visitor, within the same limits.'],
 ];
 
-export function listHtml({ title, intro, items, brand, updatedAt, noun, cityName, cityPath }) {
+export function listHtml({ title, intro, items, brand, updatedAt, noun, cityName, cityPath, cat }) {
+  const asOf = updatedAt || Date.now();
+  const total = items.length;
+  const totals = totalsText(items);
+  const leads = leaders(items, { noun: noun || 'entries', cityName, asOf });
+  const ranked = items.filter((p) => p.gpi > 0).length;
   return `<article class="ssr">
 <h1>${esc(title)}</h1>
 ${intro ? `<p>${esc(intro)}</p>` : ''}
-<p>${items.length} ${esc(noun || 'entries')}, ranked by Genuine Popularity Index. Updated ${esc(isoDate(updatedAt || Date.now()))}.</p>
-<ol>${items.map((p) => `<li><a href="${esc(p.path)}">${esc(p.name)}</a>${p.kind === 'place' && (p.address || p.neighborhood) ? `, ${esc(p.address || p.neighborhood)}` : ''}${p.phone ? `, ${esc(p.phone)}` : ''}${hoursText(p.hours) ? `. Hours: ${esc(hoursText(p.hours))}` : ''}</li>`).join('')}</ol>
+<p>${total} ${esc(noun || 'entries')} listed, ${ranked} with recorded activity. Ranked by Genuine Popularity Index as of ${esc(isoDate(asOf))}. ${totals ? `In the last 30 days, ${esc(brand)} recorded ${esc(totals)} across these places.` : `No activity has been recorded yet in the last 30 days, so every place starts equal.`}</p>
+${leads.length ? `<h2>Leaders right now</h2><ul>${leads.map((l) => `<li>${esc(l.text)}: <a href="${esc(l.p.path)}">${esc(l.p.name)}</a></li>`).join('')}</ul>` : ''}
+<h2>The list</h2>
+<ol class="placelist">${items.map((p) => `<li><h3><a href="${esc(p.path)}">${esc(p.name)}</a>${p.neighborhood ? ` <small>${esc(p.neighborhood)}</small>` : ''}</h3>
+<p>${esc(p.kind === 'place' ? placeSummary(p, { cat, cityName }) : p.tagline || '')}</p>
+<p class="muted">${esc(rankReason(p, { total, noun: noun || 'entries', asOf }))}</p></li>`).join('')}</ol>
 <h2>Frequently asked questions</h2>
 ${faq(brand, noun || 'entries', cityName).map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}
 ${items.some((p) => p.osm) ? `<p class="muted">${OSM_NOTE}</p>` : ''}
@@ -189,7 +211,7 @@ export function methodologyHtml(brand) {
 <h2>Limits</h2>
 <p>One person adds at most 8 points to a listing. No single source, such as one website, one shared link or one QR code, can supply more than 40% of a listing's points. Sudden spikes from new accounts are held for review. Every point halves after 7 days and is gone after 30.</p>
 <h2>Where the data comes from</h2>
-<p>Names, addresses, phone numbers, opening hours, cuisine, dietary options and services come from OpenStreetMap and other public sources linked on each page. Nothing is written by ${esc(brand)} beyond those facts. Owners can claim their listing to correct it.</p>
+<p>Names, addresses, phone numbers, opening hours, cuisine, dietary options and services come from OpenStreetMap and other public sources linked on each page. Neighborhood names are the nearest OpenStreetMap neighborhood within 1.5 km. Descriptions are assembled only from those facts, and each page shows its raw activity counts so the rank can be checked. Owners can claim their listing to correct it.</p>
 <p class="muted">${OSM_NOTE}</p>
 </article>`;
 }
@@ -234,4 +256,69 @@ ${ci.cats.map((k) => `- [${CATS[k.cat].title(CITIES[ci.city].name)}](${origin}/$
 
 Place data © OpenStreetMap contributors, available under the Open Database License (https://www.openstreetmap.org/copyright).
 `;
+}
+
+// ---------- plain-text numbers and explanations, built only from recorded data and sourced facts ----------
+const NOUNS = {
+  call: ['call', 'calls'], directions: ['direction request', 'direction requests'], website: ['website tap', 'website taps'],
+  menu: ['menu view', 'menu views'], open: ['first-time visitor', 'first-time visitors'], return: ['return visit', 'return visits'],
+  share: ["visitor from the business's own link", "visitors from the business's own link"], reshare: ['visitor from a shared link', 'visitors from shared links'],
+  upvote: ['upvote', 'upvotes'], save: ['save', 'saves'],
+};
+export const ACTIVITY_ORDER = ['call', 'directions', 'menu', 'website', 'save', 'upvote', 'return', 'open', 'share', 'reshare'];
+const plural = (n, k) => `${n} ${NOUNS[k][n === 1 ? 0 : 1]}`;
+const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+export const monthYear = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export function activityOf(p) {
+  let b = {};
+  try { b = typeof p.breakdown === 'string' ? JSON.parse(p.breakdown || '{}') : (p.breakdown || {}); } catch {}
+  return { counts: b.counts || {}, visitors: b.visitors || 0, people: b.people || 0 };
+}
+
+export function countsText(counts, max = 4) {
+  const parts = ACTIVITY_ORDER.filter((k) => counts[k] > 0).slice(0, max).map((k) => plural(counts[k], k));
+  return andList(parts);
+}
+
+// Why a place sits where it does, from its own recorded numbers.
+export function rankReason(p, { total, noun, asOf }) {
+  const a = activityOf(p);
+  const what = countsText(a.counts);
+  if (!p.gpi || !what) return `No activity recorded in the 30 days to ${isoDate(asOf || Date.now())}, so it has not earned a rank yet. Unranked places are listed alphabetically.`;
+  return `Ranked #${p.rank} of ${total} ${noun} with a Genuine Popularity Index of ${p.gpi}: ${what} in the 30 days to ${isoDate(asOf || Date.now())}${a.people ? `, from ${a.people} ${a.people === 1 ? 'person' : 'different people'}` : ''}.`;
+}
+
+// A factual description: only fields we hold, each traceable to OpenStreetMap or a listed source.
+export function placeSummary(p, { cat, cityName }) {
+  const single = (CATS[cat]?.single || 'business').toLowerCase();
+  const article = /^[aeiou]/.test(single) ? 'an' : 'a';
+  const where = [p.address ? `at ${p.address}` : '', p.neighborhood ? `in the ${p.neighborhood} area` : ''].filter(Boolean).join(' ');
+  const out = [`${p.name} is ${article} ${single}${where ? ` ${where}` : ''}${cityName ? ` in ${cityName}` : ''}.`];
+  const facts = arr(p.facts).filter((f) => !/^Located at/.test(f));
+  out.push(...facts);
+  const h = hoursText(p.hours);
+  if (h) out.push(`Opening hours listed on OpenStreetMap: ${h}.`);
+  if (p.phone) out.push(`Phone: ${p.phone}.`);
+  return out.join(' ');
+}
+
+// Category leaders per action, only where someone actually did something.
+export function leaders(items, { noun, cityName, asOf }) {
+  const out = [];
+  for (const k of ['directions', 'call', 'menu', 'save', 'return']) {
+    let best = null, n = 0, tie = false;
+    for (const p of items) {
+      const c = activityOf(p).counts[k] || 0;
+      if (c > n) { best = p; n = c; tie = false; } else if (c === n && c > 0) tie = true;
+    }
+    if (best && n > 0 && !tie) out.push({ key: k, p: best, n, text: `Most ${NOUNS[k][1]} among ${noun} in ${cityName}, 30 days to ${isoDate(asOf || Date.now())} (${n})` });
+  }
+  return out;
+}
+
+export function totalsText(items) {
+  const sum = {};
+  for (const p of items) for (const [k, v] of Object.entries(activityOf(p).counts)) sum[k] = (sum[k] || 0) + v;
+  return countsText(sum, 6);
 }
