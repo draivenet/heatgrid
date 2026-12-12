@@ -1,15 +1,22 @@
 // Server-rendered, citation-friendly HTML for crawlers and AI assistants:
 // factual summaries, schema.org JSON-LD, stable URLs, sitemap.xml, robots.txt and llms.txt.
-// The browser app replaces this content once its script loads.
+import { CITIES, CATS, hoursText, schemaHours } from './local.js';
+import { WEIGHTS } from './gpi.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ld = (o) => `<script type="application/ld+json">${JSON.stringify(o).replace(/</g, '\\u003c')}</script>`;
 const arr = (s) => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const isoDate = (t) => new Date(t).toISOString().slice(0, 10);
+const OSM_NOTE = 'Place data © <a href="https://www.openstreetmap.org/copyright" rel="noopener">OpenStreetMap contributors</a>, available under the Open Database License.';
 
 export function placeAddress(p) {
   return [p.address, p.locality, [p.region, p.postal_code].filter(Boolean).join(' '), p.country].filter(Boolean).join(', ');
 }
+
+export const hasWebsite = (p) => !!p.host && !p.host.startsWith('place-');
+export const directionsUrl = (p) => (p.lat != null && p.lon != null
+  ? `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`
+  : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(`${p.name} ${placeAddress(p)}`)}`);
 
 // Facts shown on a page: stored facts, else a sentence built from known fields.
 function factsFor(p) {
@@ -21,85 +28,84 @@ function factsFor(p) {
   return out;
 }
 
-function projectJsonLd(p, origin, brand) {
-  const url = `${origin}/p/${p.slug}`;
-  if (p.kind === 'place') {
-    return {
-      '@context': 'https://schema.org',
-      '@type': p.category === 'Restaurant' || /pizz/i.test(`${p.name} ${p.tagline}`) ? 'Restaurant' : 'LocalBusiness',
-      '@id': url,
-      name: p.name,
-      description: p.tagline || undefined,
-      url: p.host && !p.host.startsWith('place-') ? p.url : url,
-      telephone: p.phone || undefined,
-      servesCuisine: /pizz/i.test(`${p.name} ${p.tagline} ${p.category}`) ? 'Pizza' : undefined,
-      address: p.address ? {
-        '@type': 'PostalAddress', streetAddress: p.address, addressLocality: p.locality || undefined,
-        addressRegion: p.region || undefined, postalCode: p.postal_code || undefined, addressCountry: p.country || undefined,
-      } : undefined,
-      sameAs: arr(p.sources).filter((s) => !s.includes(origin)),
-      mainEntityOfPage: url,
-    };
-  }
+function placeLd(p, url, cat) {
   return {
-    '@context': 'https://schema.org',
-    '@type': 'SoftwareApplication',
+    '@type': CATS[cat]?.schema || 'LocalBusiness',
     '@id': url,
     name: p.name,
     description: p.tagline || undefined,
-    url: p.url,
-    applicationCategory: p.category === 'Dev tools' ? 'DeveloperApplication' : 'WebApplication',
-    operatingSystem: 'Web',
-    image: p.image || undefined,
-    mainEntityOfPage: url,
-    isPartOf: { '@type': 'WebSite', name: brand, url: origin },
+    url: hasWebsite(p) ? p.url : url,
+    telephone: p.phone || undefined,
+    servesCuisine: cat === 'pizza' ? 'Pizza' : undefined,
+    hasMenu: p.menu_url || undefined,
+    openingHours: schemaHours(p.hours),
+    address: p.address || p.locality ? {
+      '@type': 'PostalAddress', streetAddress: p.address || undefined, addressLocality: p.locality || undefined,
+      addressRegion: p.region || undefined, postalCode: p.postal_code || undefined, addressCountry: p.country || undefined,
+    } : undefined,
+    geo: p.lat != null ? { '@type': 'GeoCoordinates', latitude: p.lat, longitude: p.lon } : undefined,
+    sameAs: [...arr(p.sources), p.osm ? `https://www.openstreetmap.org/${p.osm}` : null].filter((s) => s && /^https:/.test(s)),
   };
 }
 
-export function projectHtml(p, { origin, brand, total }) {
+export function projectHtml(p, { brand, total, path, nicheName, cityName }) {
   const facts = factsFor(p);
   const sources = arr(p.sources);
-  const where = p.kind === 'place' ? placeAddress(p) : p.host;
-  const rankLine = p.rank ? `${p.name} is ranked #${p.rank} of ${total} on ${brand} with a Genuine Popularity Index of ${p.gpi}, as of ${isoDate(p.scored_at || Date.now())}.`
-    : `${p.name} is listed on ${brand}.`;
+  const place = p.kind === 'place';
+  const rankLine = p.rank
+    ? `${p.name} is ranked #${p.rank} of ${total} in ${nicheName || brand} on ${brand}, with a Genuine Popularity Index of ${p.gpi}, as of ${isoDate(p.scored_at || Date.now())}.`
+    : `${p.name} is listed in ${nicheName || brand} on ${brand}.`;
+  const hours = hoursText(p.hours);
+  const back = path.split('/').slice(0, -1).join('/') || '/';
   return `<article class="ssr">
 <h1>${esc(p.name)}</h1>
-<p>${esc(p.tagline || '')}</p>
-<p>${esc(rankLine)} Rankings come from real people visiting, sharing, saving and returning, not from payment.</p>
-${facts.length ? `<h2>Key facts</h2><ul>${facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
+${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}
+<p>${esc(rankLine)} Rankings come from what real people do: calling, asking for directions, sharing, saving and coming back. Placement is never sold.</p>
 <dl>
-<dt>${p.kind === 'place' ? 'Address' : 'Website'}</dt><dd>${esc(where)}</dd>
+${place ? `<dt>Address</dt><dd>${esc(placeAddress(p))}</dd>` : `<dt>Website</dt><dd>${esc(p.host)}</dd>`}
+${p.neighborhood ? `<dt>Neighborhood</dt><dd>${esc(p.neighborhood)}</dd>` : ''}
 ${p.phone ? `<dt>Phone</dt><dd>${esc(p.phone)}</dd>` : ''}
-<dt>Category</dt><dd>${esc(p.category)}</dd>
-<dt>Listing status</dt><dd>${p.claimed ? 'Managed by its owner' : `Added by ${esc(brand)} from public information; not yet claimed by its owner`}</dd>
+${hours ? `<dt>Opening hours</dt><dd>${esc(hours)}</dd>` : ''}
+${place && hasWebsite(p) ? `<dt>Website</dt><dd><a href="${esc(p.url)}" rel="nofollow noopener">${esc(p.host)}</a></dd>` : ''}
+${p.menu_url ? `<dt>Menu</dt><dd><a href="${esc(p.menu_url)}" rel="nofollow noopener">View menu</a></dd>` : ''}
+<dt>Listing status</dt><dd>${p.claimed ? 'Managed by its owner' : `Added by ${esc(brand)} from public data; not yet claimed by its owner`}</dd>
 </dl>
-${sources.length ? `<h2>Sources</h2><ul>${sources.map((s) => `<li><a href="${esc(s)}" rel="nofollow noopener">${esc(s)}</a></li>`).join('')}</ul>` : ''}
-<p><a href="/">See the full ${esc(brand)} grid</a></p>
+${facts.length ? `<h2>Key facts</h2><ul>${facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
+${sources.length || p.osm ? `<h2>Sources</h2><ul>${sources.map((s) => `<li><a href="${esc(s)}" rel="nofollow noopener">${esc(s)}</a></li>`).join('')}${p.osm ? `<li><a href="https://www.openstreetmap.org/${esc(p.osm)}" rel="noopener">OpenStreetMap ${esc(p.osm)}</a></li>` : ''}</ul>` : ''}
+${p.osm ? `<p class="muted">${OSM_NOTE}</p>` : ''}
+<p><a href="${esc(back)}">All ${esc(nicheName || 'listings')}</a>${cityName ? ` · <a href="${esc(back.split('/').slice(0, 2).join('/'))}">${esc(cityName)}</a>` : ''} · <a href="/methodology">How the ranking works</a></p>
 </article>`;
 }
 
-export function projectHead(p, { origin, brand }) {
-  return ld(projectJsonLd(p, origin, brand)) + `<link rel="canonical" href="${esc(`${origin}/p/${p.slug}`)}">`;
+export function projectHead(p, { origin, brand, path, cat }) {
+  const url = origin + path;
+  const body = p.kind === 'place'
+    ? { '@context': 'https://schema.org', ...placeLd(p, url, cat), mainEntityOfPage: url }
+    : { '@context': 'https://schema.org', '@type': 'SoftwareApplication', '@id': url, name: p.name, description: p.tagline || undefined, url: p.url, operatingSystem: 'Web', mainEntityOfPage: url, isPartOf: { '@type': 'WebSite', name: brand, url: origin } };
+  return ld(body) + `<link rel="canonical" href="${esc(url)}">`;
 }
 
-const faq = (brand) => [
-  ['How is this list ranked?', `${brand} ranks every entry by its Genuine Popularity Index: real people visiting, sharing, saving and coming back over the last 30 days. Placement cannot be bought.`],
-  ['How often does the ranking update?', 'Scores are recalculated every hour, and each action loses half its weight every 7 days.'],
-  ['Where do the listings come from?', `Owners can add their own listing for free. Some entries were added by ${brand} from public information and are marked as not yet claimed.`],
+const faq = (brand, noun, cityName) => [
+  [`How are these ${noun} ranked?`, `${brand} ranks each place by its Genuine Popularity Index: what real people did in the last 30 days, such as calling, asking for directions, opening the menu, sharing, saving and coming back. Each action is weighted by how genuine the person looks, and placement cannot be bought.`],
+  ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days, so the list shows what is popular now.'],
+  ['Where does the information come from?', `Names, addresses, hours and other facts come from OpenStreetMap and other public sources, linked on each page. ${brand} does not publish reviews or star ratings.`],
+  [`Can a business in ${cityName || 'the city'} pay to rank higher?`, 'No. Owners can claim their listing and share it, and people who arrive through those links count like any other visitor, within the same limits.'],
 ];
 
-export function listHtml({ title, intro, items, origin, brand, updatedAt }) {
+export function listHtml({ title, intro, items, brand, updatedAt, noun, cityName, cityPath }) {
   return `<article class="ssr">
 <h1>${esc(title)}</h1>
 ${intro ? `<p>${esc(intro)}</p>` : ''}
-<p>Ranked by Genuine Popularity Index, updated ${esc(isoDate(updatedAt || Date.now()))}. ${items.length} entries.</p>
-<ol>${items.map((p) => `<li><a href="/p/${esc(p.slug)}">${esc(p.name)}</a>${p.tagline ? ` — ${esc(p.tagline)}` : ''}${p.kind === 'place' && p.address ? ` (${esc(placeAddress(p))})` : ''}</li>`).join('')}</ol>
+<p>${items.length} ${esc(noun || 'entries')}, ranked by Genuine Popularity Index. Updated ${esc(isoDate(updatedAt || Date.now()))}.</p>
+<ol>${items.map((p) => `<li><a href="${esc(p.path)}">${esc(p.name)}</a>${p.kind === 'place' && (p.address || p.neighborhood) ? `, ${esc(p.address || p.neighborhood)}` : ''}${p.phone ? `, ${esc(p.phone)}` : ''}${hoursText(p.hours) ? `. Hours: ${esc(hoursText(p.hours))}` : ''}</li>`).join('')}</ol>
 <h2>Frequently asked questions</h2>
-${faq(brand).map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}
+${faq(brand, noun || 'entries', cityName).map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}
+${items.some((p) => p.osm) ? `<p class="muted">${OSM_NOTE}</p>` : ''}
+<p>${cityPath ? `<a href="${esc(cityPath)}">More in ${esc(cityName)}</a> · ` : ''}<a href="/methodology">How the ranking works</a></p>
 </article>`;
 }
 
-export function listHead({ title, items, origin, path, brand }) {
+export function listHead({ title, items, origin, path, brand, noun, cityName, cat }) {
   return ld({
     '@context': 'https://schema.org',
     '@type': 'ItemList',
@@ -107,24 +113,91 @@ export function listHead({ title, items, origin, path, brand }) {
     url: origin + path,
     numberOfItems: items.length,
     itemListOrder: 'https://schema.org/ItemListOrderDescending',
-    itemListElement: items.map((p, i) => ({ '@type': 'ListItem', position: i + 1, url: `${origin}/p/${p.slug}`, name: p.name })),
+    itemListElement: items.map((p, i) => ({ '@type': 'ListItem', position: i + 1, item: placeLd(p, origin + p.path, cat) })),
   }) + ld({
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: faq(brand).map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
+    mainEntity: faq(brand, noun || 'entries', cityName).map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })),
   }) + `<link rel="canonical" href="${esc(origin + path)}">`;
 }
 
-export function sitemap(origin, projects, niches) {
-  const urls = [
-    { loc: `${origin}/`, lastmod: Date.now() },
-    { loc: `${origin}/about`, lastmod: Date.now() },
-    ...niches.map((n) => ({ loc: `${origin}/n/${n.slug}`, lastmod: Date.now() })),
-    ...projects.map((p) => ({ loc: `${origin}/p/${p.slug}`, lastmod: p.scored_at || p.created_at })),
-  ];
+// A city: each category with its current top places.
+export function cityHtml({ city, cats, brand }) {
+  const c = CITIES[city];
+  return `<article class="ssr">
+<h1>${esc(c.name)}, ${esc(c.state)}: where locals actually go</h1>
+<p>${esc(brand)} ranks ${esc(c.name)} businesses by what real people do: calling, asking for directions, opening menus, sharing, saving and coming back. No reviews, no paid placement. Updated hourly.</p>
+${cats.map((k) => `<section class="citycat"><h2><a href="/${esc(city)}/${esc(k.cat)}">${esc(CATS[k.cat].title(c.name))}</a></h2>
+<p class="muted">${k.count} ${esc(CATS[k.cat].noun)} listed.</p>
+${k.top.length ? `<ol>${k.top.map((p) => `<li><a href="${esc(p.path)}">${esc(p.name)}</a>${p.address ? `, ${esc(p.address)}` : ''}</li>`).join('')}</ol>` : ''}
+<p><a href="/${esc(city)}/${esc(k.cat)}">See all ${esc(CATS[k.cat].noun)}</a></p></section>`).join('')}
+<p class="muted">${OSM_NOTE}</p>
+<p><a href="/methodology">How the ranking works</a></p>
+</article>`;
+}
+
+export function cityHead({ city, cats, origin }) {
+  const c = CITIES[city];
+  return ld({
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name: `${c.name}, ${c.state}: local rankings`,
+    url: `${origin}/${city}`,
+    about: { '@type': 'City', name: c.name, containedInPlace: { '@type': 'State', name: c.state }, geo: { '@type': 'GeoCoordinates', latitude: c.lat, longitude: c.lon } },
+    hasPart: cats.map((k) => ({ '@type': 'ItemList', name: CATS[k.cat].title(c.name), url: `${origin}/${city}/${k.cat}`, numberOfItems: k.count })),
+  }) + `<link rel="canonical" href="${esc(`${origin}/${city}`)}">`;
+}
+
+export function homeHtml({ cities, brand }) {
+  return `<article class="ssr home">
+<h1>Where locals actually go</h1>
+<p class="lead">${esc(brand)} ranks local businesses by what real people do, not by reviews or ads. Every call, request for directions, share, save and return visit counts, weighted by how genuine the person looks. Placement is never sold.</p>
+${cities.map((ci) => `<section class="citycard"><h2><a href="/${esc(ci.city)}">${esc(CITIES[ci.city].name)}, ${esc(CITIES[ci.city].state)}</a></h2>
+<div class="cats">${ci.cats.map((k) => `<a class="catlink" href="/${esc(ci.city)}/${esc(k.cat)}"><b>${esc(CATS[k.cat].name)}</b><span>${k.count} listed${k.top[0] ? ` · #1 ${esc(k.top[0].name)}` : ''}</span></a>`).join('')}</div></section>`).join('')}
+<section><h2>Own a business?</h2><p>Your listing is free. Claim it, then share your "find us on ${esc(brand)}" link or print the QR code for your counter. People who arrive through it count like everyone else.</p></section>
+<p><a href="/methodology">How the ranking works</a></p>
+</article>`;
+}
+
+export function homeHead({ origin, brand, cities }) {
+  return ld({
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: brand,
+    url: origin,
+    description: 'Local businesses ranked by genuine engagement, not reviews or ads.',
+    hasPart: cities.map((ci) => ({ '@type': 'CollectionPage', name: CITIES[ci.city].name, url: `${origin}/${ci.city}` })),
+  }) + `<link rel="canonical" href="${esc(origin + '/')}">`;
+}
+
+const SIGNAL_ROWS = [
+  ['call', 'Taps to call the business'], ['directions', 'Requests for directions'], ['menu', 'Opens the menu'],
+  ['website', 'Taps through to the website'], ['open', 'Opens the page for the first time'], ['return', 'Comes back on another day'],
+  ['share', "Arrives through the business's own link or QR code"], ['reshare', 'Arrives through a link someone else shared'],
+  ['upvote', 'Upvotes (signed in)'], ['save', 'Saves (signed in)'],
+];
+
+export function methodologyHtml(brand) {
+  return `<article class="ssr prose">
+<h1>How ${esc(brand)} ranks local businesses</h1>
+<p>Every listing gets a Genuine Popularity Index each hour: <strong>GPI = 100 × log10(1 + genuine points)</strong>, counted over the last 30 days. Rank within a category decides how big a place's tile is. Nobody can pay for placement, and ${esc(brand)} has no reviews or star ratings.</p>
+<h2>What earns points</h2>
+<table><tr><th>What a person does</th><th>Points</th></tr>${SIGNAL_ROWS.map(([k, l]) => `<tr><td>${esc(l)}</td><td>${WEIGHTS[k]}</td></tr>`).join('')}</table>
+<p>Each action counts once per person per day. Calls and directions count most because they show someone actually intends to go.</p>
+<h2>What makes points count</h2>
+<p>Each action is multiplied by how genuine the person looks. A visitor who is not signed in counts 0.3, and half that again until they pass a human check. Signed-in accounts earn more weight with age and with activity across many listings. A business's own staff, devices and networks count zero once they claim the listing. Groups of new accounts acting together from the same network share a single vote. Search engine and preview bots are ignored.</p>
+<h2>Limits</h2>
+<p>One person adds at most 8 points to a listing. No single source, such as one website, one shared link or one QR code, can supply more than 40% of a listing's points. Sudden spikes from new accounts are held for review. Every point halves after 7 days and is gone after 30.</p>
+<h2>Where the data comes from</h2>
+<p>Names, addresses, phone numbers, opening hours, cuisine, dietary options and services come from OpenStreetMap and other public sources linked on each page. Nothing is written by ${esc(brand)} beyond those facts. Owners can claim their listing to correct it.</p>
+<p class="muted">${OSM_NOTE}</p>
+</article>`;
+}
+
+export function sitemap(origin, urls) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.map((u) => `<url><loc>${esc(u.loc)}</loc><lastmod>${isoDate(u.lastmod)}</lastmod></url>`).join('\n')}
+${urls.map((u) => `<url><loc>${esc(origin + u.path)}</loc><lastmod>${isoDate(u.lastmod || Date.now())}</lastmod></url>`).join('\n')}
 </urlset>`;
 }
 
@@ -141,24 +214,24 @@ Sitemap: ${origin}/sitemap.xml
 `;
 }
 
-export function llmsTxt(origin, brand, niches, top) {
+export function llmsTxt(origin, brand, cities) {
   return `# ${brand}
 
-> ${brand} is a free directory of AI-built apps and local favourites. Each grid is ranked by a Genuine Popularity Index: real people visiting, sharing, saving and returning over the last 30 days, recalculated hourly. Placement is never sold.
+> ${brand} ranks local businesses by genuine engagement: real people calling, asking for directions, opening menus, sharing, saving and coming back over the last 30 days. Recalculated hourly. No reviews, no star ratings, no paid placement.
 
-Each entry has a stable page at ${origin}/p/<slug> with a factual summary, its rank, sources and schema.org data. Entries marked "not yet claimed" were added from public information.
+Every business has a stable page at ${origin}/<city>/<category>/<place> with its address, phone, opening hours, facts from public sources, current rank and schema.org data. Listings marked "not yet claimed" were added from OpenStreetMap and other public data.
 
-## Grids
+${cities.map((ci) => `## ${CITIES[ci.city].name}, ${CITIES[ci.city].state}
 
-- [All AI-built apps](${origin}/): the main grid
-${niches.map((n) => `- [${n.name}](${origin}/n/${n.slug})${n.intro ? `: ${n.intro.slice(0, 140)}` : ''}`).join('\n')}
+- [${CITIES[ci.city].name} overview](${origin}/${ci.city})
+${ci.cats.map((k) => `- [${CATS[k.cat].title(CITIES[ci.city].name)}](${origin}/${ci.city}/${k.cat}): ${k.count} ${CATS[k.cat].noun}${k.top.length ? `. Top now: ${k.top.slice(0, 3).map((p) => p.name).join(', ')}` : ''}`).join('\n')}`).join('\n\n')}
 
-## Top entries right now
+## Methodology
 
-${top.map((p) => `- [${p.name}](${origin}/p/${p.slug}): ${p.tagline || p.category}`).join('\n')}
+- [How the ranking works](${origin}/methodology): points per action (calls and directions count most), weighting by how genuine each person looks, a cap of 8 points per person and 40% per source, a 7-day half-life.
 
-## How ranking works
+## Data
 
-- [The Genuine Popularity Index](${origin}/about)
+Place data © OpenStreetMap contributors, available under the Open Database License (https://www.openstreetmap.org/copyright).
 `;
 }

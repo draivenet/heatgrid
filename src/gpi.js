@@ -18,11 +18,24 @@ export const WEIGHTS = {
   return: 3,   // came back to the profile on a different day
   save: 4,
   signup: 8,   // confirmed by the maker's webhook
+  // Local places: what people do when they actually mean to go.
+  open: 1,      // first time a person opens the place's page
+  website: 2,   // tapped through to the place's website
+  menu: 2,      // opened the menu
+  directions: 4, // asked for directions
+  call: 4,      // tapped to call
 };
 
 export const LABELS = {
   click: 'Outbound clicks', share: 'Share-link visitors', reshare: 'Reshared-link visitors',
   upvote: 'Upvotes', return: 'Return visits', save: 'Saves', signup: 'Confirmed signups',
+  open: 'Page opens', website: 'Website taps', menu: 'Menu taps', directions: 'Directions requests', call: 'Calls',
+};
+
+// Signals shown for each kind of listing.
+export const SIGNALS = {
+  site: ['click', 'share', 'reshare', 'upvote', 'return', 'save', 'signup'],
+  place: ['call', 'directions', 'website', 'menu', 'open', 'return', 'share', 'reshare', 'upvote', 'save'],
 };
 
 // Tiers by rank percentile. Fixed share of big slots keeps the page readable.

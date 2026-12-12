@@ -10,5 +10,8 @@
   },
   "devDependencies": {
     "wrangler": "4.172.1"
+  },
+  "dependencies": {
+    "qrcode-generator": "^1.5.2"
   }
 }

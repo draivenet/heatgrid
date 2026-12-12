@@ -42,10 +42,9 @@ const signIn = (next = location.pathname) => { location.href = (CFG.devLogin && 
 // ---------- nav ----------
 function renderNav() {
   const u = ME.user;
-  $('#nav').innerHTML = `<button class="btn" id="add" type="button">List your site</button>
+  $('#nav').innerHTML = `<a class="btn" href="/methodology">How it works</a>
     ${u ? `<a class="btn ghost" href="/me" data-nav>${u.avatar ? `<img src="${esc(u.avatar)}" alt="">&nbsp;` : ''}My projects</a>${u.isAdmin ? '<a class="btn ghost" href="/admin" data-nav>Admin</a>' : ''}<a class="btn ghost" href="/auth/logout">Sign out</a>`
       : CFG.signIn ? '<button class="btn ghost" id="signin" type="button">Sign in with GitHub</button>' : ''}`;
-  $('#add').onclick = openSubmit;
   const si = $('#signin');
   if (si) si.onclick = () => signIn();
 }
@@ -55,7 +54,7 @@ const glyph = (n) => esc(String(n).replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2));
 function tile(p, size) {
   const t = size ?? p.tier ?? 1;
   const ic = p.icon && t >= 2 ? `<img src="${esc(p.icon)}" alt="" loading="lazy" onerror="this.remove()">` : '';
-  return `<a class="tile t${t}" style="background:${esc(p.color)}" href="/p/${esc(p.slug)}" data-nav aria-label="${esc(p.name)}${p.rank ? ', rank ' + p.rank : ''}">
+  return `<a class="tile t${t}" style="background:${esc(p.color)}" href="${esc(p.path || '/p/' + p.slug)}" data-nav aria-label="${esc(p.name)}${p.rank ? ', rank ' + p.rank : ''}">
     <i class="g">${ic}${ic && t >= 4 ? '' : glyph(p.name)}</i>${p.rank ? `<span class="h">#${p.rank}</span>` : ''}<b>${esc(p.name)}</b><span>${esc(p.tagline || '')}</span>
     ${p.forSale ? '<em class="sale">For sale</em>' : ''}${p.isDemo ? '<small class="demo">demo</small>' : ''}</a>`;
 }
@@ -90,6 +89,33 @@ async function viewGrid(niche) {
   app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
 }
 
+// A local category: the heat grid of places, then the ranked list.
+async function viewCategory(city, cat) {
+  const n = CFG.niches.find((x) => x.city === city && x.category === cat);
+  if (!n) { app.innerHTML = '<div class="empty" style="margin-top:24px"><h2>Not found</h2><a class="btn" href="/">Home</a></div>'; return; }
+  const data = await api(`/api/grid?niche=${encodeURIComponent(n.slug)}`);
+  const c = CFG.cities[city];
+  document.title = `${n.name} · Heatgrid`;
+  const draw = () => {
+    const q = filter.q.toLowerCase();
+    const list = data.grid.filter((p) => !q || `${p.name} ${p.address || ''}`.toLowerCase().includes(q));
+    $('#grid').innerHTML = list.map((p) => tile(p)).join('') || '<p style="color:#fff;padding:12px;grid-column:1/-1">No places match.</p>';
+    $('#ranked').innerHTML = list.map((p) => `<li><a href="${esc(p.path)}" data-nav>${esc(p.name)}</a>${p.address ? ` <span class="muted">${esc(p.address)}</span>` : ''}</li>`).join('');
+  };
+  app.innerHTML = `
+    <p class="crumbs"><a href="/">Home</a> › <a href="/${esc(city)}">${esc(c.name)}</a> › ${esc(CFG.cats[cat].name)}</p>
+    <section class="hero"><h1>${esc(n.name)}</h1><p>${esc(n.intro || n.description || '')}</p></section>
+    <div class="filters"><input id="q" type="search" placeholder="Search ${esc(CFG.cats[cat].noun)}" aria-label="Search" value="${esc(filter.q)}"></div>
+    <h2 class="sec">The grid <small>${data.grid.length} ${esc(CFG.cats[cat].noun)}. Bigger tiles get more calls, directions, shares and saves.</small></h2>
+    <div class="tiers">${CFG.tiers.map((t) => `<span><i style="width:${[0, 8, 16, 16, 24, 32][t.size]}px;height:${[0, 8, 8, 16, 24, 32][t.size]}px"></i>${t.name}</span>`).join('')}</div>
+    <div class="grid" id="grid"></div>
+    <h2 class="sec">Ranked list</h2><ol class="ranked" id="ranked"></ol>
+    <p class="muted">Place data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). <a href="/methodology">How the ranking works</a></p>`;
+  draw();
+  const qi = $('#q');
+  qi.oninput = () => { filter.q = qi.value; draw(); };
+}
+
 async function viewProfile(slug) {
   let p;
   try { p = await api(`/api/project/${slug}`); } catch (e) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Project not found</h2><a class="btn" href="/" data-nav>Back to the grid</a></div>`; return; }
@@ -103,41 +129,55 @@ async function viewProfile(slug) {
   if (ref) setTimeout(arrive, 10000);
 
   const b = p.breakdown || { bySignal: {}, counts: {} };
-  const sig = Object.keys(CFG.labels);
+  const sig = CFG.signals[p.kind] || Object.keys(CFG.labels);
+  const place = p.kind === 'place';
+  if (place && p.path && location.pathname !== p.path) history.replaceState(null, '', p.path + location.search);
+  const act = (a, href, label, cls = 'btn') => `<a class="${cls}" href="${esc(href)}" data-act="${a}" ${a === 'call' ? '' : 'target="_blank" rel="noopener"'}>${label}</a>`;
   const max = Math.max(1, ...sig.map((k) => b.bySignal?.[k] || 0));
   const goHref = `/go/${p.slug}${via ? `?via=${encodeURIComponent(via)}` : ''}`;
   app.innerHTML = `
+    ${place && p.city ? `<p class="crumbs"><a href="/">Home</a> › <a href="/${esc(p.city)}">${esc(CFG.cities[p.city]?.name || '')}</a> › <a href="/${esc(p.city)}/${esc(p.cat)}" data-nav>${esc(CFG.cats[p.cat]?.name || '')}</a></p>` : ''}
     <div class="profile">
       <div>
         <div class="phead" style="background:${esc(p.color)}">${p.icon ? `<img class="ic" src="${esc(p.icon)}" alt="" onerror="this.remove()">` : ''}
           <div><h1>${esc(p.name)}</h1><p>${esc(p.tagline || p.host)}</p></div></div>
         <div class="stats">
-          <div><strong>${p.fresh ? 'New' : '#' + (p.rank ?? '–')}</strong><small>${p.fresh ? 'In the launch lane' : `Rank of ${p.totalProjects}`}</small></div>
+          <div><strong>${p.fresh ? 'New' : '#' + (p.rank ?? '–')}</strong><small>${p.fresh ? 'In the launch lane' : place && p.cat ? `of ${p.totalProjects} ${esc(CFG.cats[p.cat]?.noun || '')}` : `Rank of ${p.totalProjects}`}</small></div>
           <div><strong>${p.gpi}</strong><small>GPI</small></div>
           <div><strong>${(b.counts?.share || 0) + (b.counts?.reshare || 0)}</strong><small>Shared visits</small></div>
           <div><strong>${b.counts?.save || 0}</strong><small>Saves</small></div></div>
+        ${place ? `<div class="row acts">
+          ${p.phone ? act('call', 'tel:' + p.phone.replace(/[^\d+]/g, ''), 'Call', 'btn em') : ''}
+          ${act('directions', p.directionsUrl, 'Directions', p.phone ? 'btn' : 'btn em')}
+          ${p.hasWebsite ? act('website', p.url, 'Website') : ''}
+          ${p.menuUrl ? act('menu', p.menuUrl, 'Menu') : ''}</div>` : ''}
         <div class="row">
-          <a class="btn em" href="${goHref}" id="visit" rel="noopener">${p.kind === 'place' ? (p.hasWebsite ? 'Visit website' : 'Open in Google Maps') : 'Visit ' + esc(p.host)}</a>
-          ${p.kind === 'place' && p.hasWebsite ? `<a class="btn ghost" href="${esc(p.mapsUrl)}" target="_blank" rel="noopener">Google Maps</a>` : ''}
+          ${place ? '' : `<a class="btn em" href="${goHref}" id="visit" rel="noopener">Visit ${esc(p.host)}</a>`}
           <button class="btn" type="button" id="up" aria-pressed="${!!p.upvoted}">${p.upvoted ? 'Upvoted' : 'Upvote'}</button>
           <button class="btn" type="button" id="sv" aria-pressed="${!!p.saved}">${p.saved ? 'Saved' : 'Save'}</button>
           <button class="btn ghost" type="button" id="sh">Share</button></div>
         <div id="sharebox"></div>
         ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="${esc(p.name)} preview" onerror="this.remove()">` : ''}
         ${p.description && p.description !== p.tagline ? `<p>${esc(p.description)}</p>` : ''}
-        ${p.kind === 'place' ? `<div class="box"><h3>Details</h3><p>${esc(p.fullAddress)}${p.phone ? `<br>${esc(p.phone)}` : ''}</p>
+        ${place ? `<div class="box"><h3>Details</h3><dl class="facts">
+          <dt>Address</dt><dd>${esc(p.fullAddress)}</dd>
+          ${p.neighborhood ? `<dt>Neighborhood</dt><dd>${esc(p.neighborhood)}</dd>` : ''}
+          ${p.phone ? `<dt>Phone</dt><dd>${esc(p.phone)}</dd>` : ''}
+          ${p.hoursText ? `<dt>Hours</dt><dd>${esc(p.hoursText)}</dd>` : ''}</dl>
           ${p.facts.length ? `<ul>${p.facts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-          <p class="muted">Reviews and opening hours: <a href="${esc(p.mapsUrl)}" target="_blank" rel="noopener">see it on Google Maps</a>.</p></div>` : ''}
+          ${p.osm ? `<p class="muted">Data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). <a href="https://www.openstreetmap.org/${esc(p.osm)}" target="_blank" rel="noopener">Fix it on OpenStreetMap</a>.</p>` : ''}</div>` : ''}
         ${p.sources.length ? `<p class="muted">Sources: ${p.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="nofollow noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`).join(', ')}</p>` : ''}
-        ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">We added this listing from public information. Claim it free to manage it, get your share link and badge, and count signups.</p>
+        ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">We added this listing from public information. Claim it free to manage it${p.kind === 'place' ? ' and keep its details right' : ', get your share link and badge, and count signups'}.</p>
           ${p.kind === 'place' && !p.hasWebsite ? '<p class="muted">Claiming places without a website is coming soon.</p>' : '<div class="row"><button class="btn" type="button" id="claim">Claim this listing</button></div>'}</div>` : ''}
-        <p class="muted">${esc(p.category)}${p.forSale ? ' · Listed for sale, open to offers' : ''}${p.isDemo ? ' · Demo listing' : ''}</p>
+        ${place ? `<div class="box" id="findus"><h3>Find us on Heatgrid</h3><p class="muted">Own or work at ${esc(p.name)}? Put this link or QR code on your door, menu or receipts. People who arrive through it count toward your rank, within the same limits as everyone else.</p>
+          <div class="row"><button class="btn" type="button" id="getfind">Get the link and QR code</button></div></div>` : ''}
+        <p class="muted">${place ? '' : esc(p.category)}${p.forSale ? ' · Listed for sale, open to offers' : ''}${p.isDemo ? ' · Demo listing' : ''}</p>
       </div>
       <div>
         <div class="box"><h3>Genuine points, last 30 days</h3>
           <div class="bars">${sig.map((k) => `<div><span>${esc(CFG.labels[k])}</span><i style="width:${((b.bySignal?.[k] || 0) / max * 100).toFixed(1)}%"></i><em>${Math.round(b.bySignal?.[k] || 0)}</em></div>`).join('')}</div>
           ${b.held ? `<p class="muted">${b.held} recent actions are on hold for review after an unusual spike.</p>` : ''}
-          <p class="muted">Points are weighted by how genuine each person looks and halve every 7 days. Scores update hourly. <a href="/about" data-nav>How the index works</a></p></div>
+          <p class="muted">Points are weighted by how genuine each person looks and halve every 7 days. Scores update hourly. <a href="/methodology">How the ranking works</a></p></div>
         <div id="makerbox"></div>
       </div>
     </div>`;
@@ -156,7 +196,22 @@ async function viewProfile(slug) {
   };
   $('#up').onclick = () => vote('upvote', $('#up'));
   $('#sv').onclick = () => vote('save', $('#sv'));
-  $('#visit').onclick = arrive;
+  const vis = $('#visit');
+  if (vis) vis.onclick = arrive;
+  app.querySelectorAll('[data-act]').forEach((a) => a.addEventListener('click', () => {
+    arrive();
+    fetch(`/api/act/${slug}`, { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: a.dataset.act, via }) }).catch(() => {});
+  }));
+  const gf = $('#getfind');
+  if (gf) gf.onclick = async () => {
+    const f = await api(`/api/findus/${slug}`, { method: 'POST', body: {} });
+    $('#findus').innerHTML = `<h3>Find us on Heatgrid</h3>
+      <div class="row"><input type="text" readonly value="${esc(f.url)}" aria-label="Find-us link"><button class="btn" type="button" data-copy="${esc(f.url)}">Copy link</button></div>
+      <p><img class="qr" src="${esc(f.qr)}" alt="QR code for ${esc(p.name)} on Heatgrid" width="180" height="180"></p>
+      <div class="row"><a class="btn ghost" href="${esc(f.qr)}" download="${esc(slug)}-heatgrid-qr.svg">Download QR code</a></div>
+      <p class="muted">Each new visitor through this link counts once. No single link or QR code can supply more than 40% of a listing's points.</p>`;
+    bindCopy($('#findus'));
+  };
   $('#sh').onclick = async () => {
     arrive();
     const s = await api(`/api/share/${slug}`, { method: 'POST', body: {} });
@@ -238,6 +293,10 @@ async function viewAdmin() {
     ${d.held.length ? `<table><tr><th>Project</th><th>Type</th><th>Count</th><th></th></tr>${d.held.map((h) => `<tr><td><a href="/p/${esc(h.slug)}" data-nav>${esc(h.name)}</a></td><td>${esc(h.type)}</td><td>${h.n}</td><td><button class="btn" data-h="${esc(h.slug)}" data-a="approve">Count them</button> <button class="btn ghost" data-h="${esc(h.slug)}" data-a="reject">Reject</button></td></tr>`).join('')}</table>` : '<p class="muted">Nothing on hold.</p>'}
     <h2 class="sec">Latest listings</h2>
     <table><tr><th>Project</th><th>Site</th><th>GPI</th><th>Status</th><th></th></tr>${d.latest.map((p) => `<tr><td><a href="/p/${esc(p.slug)}" data-nav>${esc(p.name)}</a></td><td>${esc(p.host)}</td><td>${p.gpi}</td><td>${esc(p.status)}</td><td><button class="btn ghost" data-p="${esc(p.slug)}" data-s="${p.status === 'live' ? 'hidden' : 'live'}">${p.status === 'live' ? 'Hide' : 'Show'}</button></td></tr>`).join('')}</table>
+    <form class="box" id="osm"><h3>Import places from OpenStreetMap</h3><p class="muted">Adds or updates every matching place inside the city boundary. Facts come only from OpenStreetMap tags.</p>
+      <label for="o-city">City</label><select id="o-city" name="city">${Object.entries(CFG.cities).map(([k, c]) => `<option value="${esc(k)}">${esc(c.name)}</option>`).join('')}</select>
+      <label for="o-cat">Category</label><select id="o-cat" name="category"><option value="*">All categories</option>${Object.entries(CFG.cats).map(([k, c]) => `<option value="${esc(k)}">${esc(c.name)}</option>`).join('')}</select>
+      <div class="row"><button class="btn" type="submit">Import</button></div><pre id="osmout" hidden></pre></form>
     <form class="box" id="imps"><h3>Preload sites</h3><p class="muted">One public URL per line (up to 25 at a time). They're listed as unclaimed, with no engagement, until the owner claims them.</p>
       <textarea name="urls" aria-label="URLs" placeholder="https://example.com"></textarea>
       <label for="i-niche">Niche (optional)</label><input type="text" id="i-niche" name="niche" placeholder="leave empty for the main grid">
@@ -262,22 +321,20 @@ async function viewAdmin() {
     let places; try { places = JSON.parse(f.get('places')); } catch { o.textContent = 'That is not valid JSON'; return; }
     o.textContent = 'Importing…';
     try { const r = await api('/api/admin/import-places', { method: 'POST', body: { places, niche: f.get('niche') } }); o.textContent = JSON.stringify(r.results, null, 2); } catch (er) { o.textContent = er.message; } };
+  $('#osm').onsubmit = async (e) => {
+    e.preventDefault(); const f = new FormData(e.target); const o = $('#osmout'); o.hidden = false; o.textContent = 'Asking OpenStreetMap…';
+    const cats = f.get('category') === '*' ? Object.keys(CFG.cats) : [f.get('category')];
+    const lines = [];
+    for (const category of cats) {
+      try { const r = await api('/api/admin/import-osm', { method: 'POST', body: { city: f.get('city'), category } }); lines.push(`${category}: found ${r.found}, added ${r.added}, updated ${r.updated} (${r.source}) → ${r.path}`); }
+      catch (er) { lines.push(`${category}: ${er.message}`); }
+      o.textContent = lines.join('\n');
+    }
+    CFG = await api('/api/config');
+  };
   $('#rescore').onclick = async () => { await api('/api/admin/rescore', { method: 'POST', body: {} }); toast('Rescored'); };
 }
 
-function viewAbout() {
-  document.title = 'How the Genuine Popularity Index works · Heatgrid';
-  app.innerHTML = `<article class="prose"><h1>How the Genuine Popularity Index works</h1>
-    <p>Every project gets a score each hour: <strong>GPI = 100 × log10(1 + genuine points)</strong>. Rank decides tile size, and size is never for sale.</p>
-    <h2>What earns points</h2>
-    <table><tr><th>Action</th><th>Points</th></tr><tr><td>Click through to the maker's site</td><td>1</td></tr><tr><td>New visitor through the maker's share link</td><td>2</td></tr>
-    <tr><td>New visitor through a link someone else shared</td><td>3</td></tr><tr><td>Upvote</td><td>3</td></tr><tr><td>Return visit on another day</td><td>3</td></tr><tr><td>Save</td><td>4</td></tr><tr><td>Confirmed signup or purchase</td><td>8</td></tr></table>
-    <h2>What makes points count</h2>
-    <p>Each action is multiplied by how genuine the person looks: how long their account has existed and how widely they engage, whether they passed a human check, and whether they are independent of the maker. The maker's own visits count zero. Groups of new accounts voting together from the same network share one vote.</p>
-    <h2>Limits</h2>
-    <p>One person adds at most 8 points to a project. No single source can supply more than 40% of a project's points. Sudden spikes from new accounts are held for review. Every point halves after 7 days and is gone after 30, so the grid shows what is popular now.</p>
-    <h2>Tile sizes</h2><p>Top 1% get a hero tile, the next 4% large, the next 10% medium, the next 20% wide, and everyone else a pixel. New listings spend their first 72 hours in the launch lane.</p></article>`;
-}
 
 // ---------- submit ----------
 function openSubmit() {
@@ -324,16 +381,24 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('popstate', route);
 
+let firstRoute = true;
 async function route() {
   const p = location.pathname;
+  const initial = firstRoute;
+  firstRoute = false;
   window.scrollTo(0, 0);
   try {
     let m;
-    if ((m = p.match(/^\/p\/([a-z0-9-]+)/))) await viewProfile(m[1]);
+    const seg = p.split('/').filter(Boolean);
+    const isCity = seg[0] && CFG.cities[seg[0]];
+    // Server-rendered pages: keep the server's content; reload when reached in-app.
+    if (p === '/' && !CFG.hostNiche || p === '/methodology' || p === '/about' || (isCity && seg.length === 1)) { if (!initial) location.reload(); return; }
+    if (isCity && seg.length === 3) await viewProfile(seg[2]);
+    else if (isCity && seg.length === 2) await viewCategory(seg[0], seg[1]);
+    else if ((m = p.match(/^\/p\/([a-z0-9-]+)/))) await viewProfile(m[1]);
     else if ((m = p.match(/^\/n\/([a-z0-9-]+)/))) await viewGrid(m[1]);
     else if (p === '/me') await viewMe();
     else if (p === '/admin') await viewAdmin();
-    else if (p === '/about') viewAbout();
     else await viewGrid(CFG.hostNiche);
   } catch (e) {
     app.innerHTML = `<p>Something went wrong: ${esc(e.message)}</p>`;
