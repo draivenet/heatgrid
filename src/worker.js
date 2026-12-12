@@ -423,13 +423,20 @@ async function auth(ctx, path) {
     const tok = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code: url.searchParams.get('code') }),
-    }).then((r) => r.json());
-    if (!tok.access_token) return new Response('GitHub sign-in failed.', { status: 400 });
-    const gh = await fetch('https://api.github.com/user', {
+      body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code: url.searchParams.get('code'), redirect_uri: `${url.origin}/auth/callback` }),
+    }).then((r) => r.json()).catch((e) => ({ error: 'fetch_failed', error_description: String(e) }));
+    if (!tok.access_token) {
+      console.error('github token exchange failed', tok.error, tok.error_description);
+      return new Response(`GitHub sign-in failed at the token step: ${tok.error || 'no token'}. ${tok.error_description || ''}`, { status: 400 });
+    }
+    const ghRes = await fetch('https://api.github.com/user', {
       headers: { authorization: `Bearer ${tok.access_token}`, 'user-agent': 'heatgrid', accept: 'application/vnd.github+json' },
-    }).then((r) => r.json());
-    if (!gh.id) return new Response('GitHub sign-in failed.', { status: 400 });
+    });
+    const gh = await ghRes.json().catch(() => ({}));
+    if (!gh.id) {
+      console.error('github user fetch failed', ghRes.status, JSON.stringify(gh).slice(0, 300));
+      return new Response(`GitHub sign-in failed reading your profile (HTTP ${ghRes.status}).`, { status: 400 });
+    }
     const u = await env.DB.prepare(
       `INSERT INTO users (github_id, login, name, avatar, github_created_at, created_at) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(github_id) DO UPDATE SET login = excluded.login, name = excluded.name, avatar = excluded.avatar RETURNING id`
