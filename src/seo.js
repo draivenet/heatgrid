@@ -260,7 +260,7 @@ Place data © OpenStreetMap contributors, available under the Open Database Lice
 
 // ---------- plain-text numbers and explanations, built only from recorded data and sourced facts ----------
 const NOUNS = {
-  call: ['call', 'calls'], directions: ['direction request', 'direction requests'], website: ['website tap', 'website taps'],
+  call: ['call', 'calls'], directions: ['direction request', 'direction requests'], website: ['website or map tap', 'website or map taps'],
   menu: ['menu view', 'menu views'], open: ['first-time visitor', 'first-time visitors'], return: ['return visit', 'return visits'],
   share: ["visitor from the business's own link", "visitors from the business's own link"], reshare: ['visitor from a shared link', 'visitors from shared links'],
   upvote: ['upvote', 'upvotes'], save: ['save', 'saves'],
@@ -273,7 +273,10 @@ export const monthYear = (t) => new Date(t).toLocaleDateString('en-US', { month:
 export function activityOf(p) {
   let b = {};
   try { b = typeof p.breakdown === 'string' ? JSON.parse(p.breakdown || '{}') : (p.breakdown || {}); } catch {}
-  return { counts: b.counts || {}, visitors: b.visitors || 0, people: b.people || 0 };
+  const counts = { ...(b.counts || {}) };
+  // Early listings had one "visit" button that opened the website or Google Maps.
+  if (counts.click) { counts.website = (counts.website || 0) + counts.click; delete counts.click; }
+  return { counts, visitors: b.visitors || 0, people: b.people || 0 };
 }
 
 export function countsText(counts, max = 4) {

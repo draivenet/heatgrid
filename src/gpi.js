@@ -29,7 +29,7 @@ export const WEIGHTS = {
 export const LABELS = {
   click: 'Outbound clicks', share: 'Share-link visitors', reshare: 'Reshared-link visitors',
   upvote: 'Upvotes', return: 'Return visits', save: 'Saves', signup: 'Confirmed signups',
-  open: 'Page opens', website: 'Website taps', menu: 'Menu taps', directions: 'Directions requests', call: 'Calls',
+  open: 'Page opens', website: 'Website or map taps', menu: 'Menu taps', directions: 'Directions requests', call: 'Calls',
 };
 
 // Signals shown for each kind of listing.
