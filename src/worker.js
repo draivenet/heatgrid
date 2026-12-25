@@ -397,6 +397,8 @@ async function apiHuman(ctx) {
   return json({ ok: true });
 }
 
+const siteForReview = (host, meta) => ({ host, name: meta.name, description: `${meta.description} ${meta.keywords}`.trim(), text: meta.text });
+
 async function apiSubmit(ctx, waitUntil) {
   if (!ctx.user && !openSubmit(ctx.env)) return err(401, 'Sign in with GitHub to submit');
   if (!ctx.human) return err(403, 'Please complete the human check first');
@@ -429,7 +431,7 @@ async function apiSubmit(ctx, waitUntil) {
     if (after) return after;
   }
   const name = (meta.name || host.split('.')[0]).slice(0, 60);
-  const review = await reviewSite(ctx.env, { host, name: meta.name, description: `${meta.description} ${meta.keywords}`.trim(), text: meta.text });
+  const review = await reviewSite(ctx.env, siteForReview(host, meta));
   let slug = slugify(name);
   if (await ctx.env.DB.prepare('SELECT 1 FROM projects WHERE slug = ?').bind(slug).first()) slug = `${slug}-${rand(2)}`;
   const category = guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`);
@@ -525,6 +527,14 @@ async function apiAdmin(ctx, path, waitUntil) {
       .bind(status, now(), b.slug).run();
     waitUntil(rebuild(ctx.env));
     return json({ ok: true });
+  }
+  // Runs the spam check on a site without listing it.
+  if (path === '/api/admin/check' && ctx.req.method === 'POST') {
+    const url = normalizeUrl(b.url);
+    if (!url) return err(400, 'Bad address');
+    const meta = await readSiteMeta(url);
+    if (!meta.ok) return err(422, meta.error);
+    return json(await reviewSite(ctx.env, siteForReview(new URL(meta.url).hostname.replace(/^www\./, ''), meta)));
   }
   if (path === '/api/admin/niche' && ctx.req.method === 'POST') {
     if (!/^[a-z0-9-]{2,30}$/.test(b.slug || '')) return err(400, 'Bad niche slug');
