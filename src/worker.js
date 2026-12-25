@@ -819,7 +819,7 @@ async function listPage(ctx, nicheSlug) {
   const items = await memo(`list|${n?.slug || ''}`, async () => (await db.prepare(
     `SELECT * FROM projects WHERE status = 'live' ${n ? 'AND niche = ?' : "AND kind != 'place' AND niche IS NULL"} ORDER BY (rank IS NULL), rank, created_at DESC LIMIT 200`
   ).bind(...(n ? [n.slug] : [])).all()).results.map((p) => ({ ...p, path: `/p/${p.slug}` })));
-  const title = n ? n.name : `${brand}: the free front page for AI-built apps`;
+  const title = n ? n.name : 'The periodic table of AI-built apps';
   const path = n ? `/n/${n.slug}` : '/';
   const opts = { title, intro: n ? (n.intro || n.description) : 'Every AI-built app listed here holds a tile; real engagement decides its size.', items, origin: ctx.url.origin, brand, path, updatedAt: items[0]?.scored_at, noun: n ? 'entries' : 'AI-built apps' };
   return withSsr(ctx, { title: n ? `${n.name} · ${brand}` : null, description: opts.intro, head: listHead(opts), body: listHtml(opts) });
@@ -1056,7 +1056,7 @@ export async function rebuild(env) {
     .bind(p.gpi, p.rank ?? null, p.tier, p.breakdown, t, p.id));
   const tile = (p, extra = {}) => ({
     slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category,
-    niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo,
+    niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo, createdAt: p.created_at,
     kind: p.kind || 'site', claimed: p.claimed !== 0, locality: p.locality, address: p.address, neighborhood: p.neighborhood,
     path: pathOf(p, nicheBy.get(p.niche)), ...extra,
   });

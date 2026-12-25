@@ -42,52 +42,196 @@ const signIn = (next = location.pathname) => { location.href = (CFG.devLogin && 
 // ---------- nav ----------
 function renderNav() {
   const u = ME.user;
-  $('#nav').innerHTML = `<button class="btn" id="add" type="button">List your site</button>
-    ${u ? `<a class="btn ghost" href="/me" data-nav>${u.avatar ? `<img src="${esc(u.avatar)}" alt="">&nbsp;` : ''}My projects</a>${u.isAdmin ? `<a class="btn ghost" href="/admin" data-nav>Admin${ME.waiting ? ` (${ME.waiting})` : ''}</a>` : ''}<a class="btn ghost" href="/auth/logout">Sign out</a>`
-      : CFG.signIn ? '<button class="btn ghost" id="signin" type="button">Sign in with GitHub</button>' : ''}`;
+  $('#nav').innerHTML = `<div class="links"><a href="/" data-nav>Discover</a><a href="/#new" data-nav>New launches</a><a href="/about" data-nav>How it works</a>
+    ${u ? `<a href="/me" data-nav>My apps</a>${u.isAdmin ? `<a href="/admin" data-nav>Admin${ME.waiting ? ` (${ME.waiting})` : ''}</a>` : ''}` : ''}</div>
+    <div class="acts">${u ? '<a class="btn ghost" href="/auth/logout">Sign out</a>'
+      : CFG.signIn ? '<button class="btn ghost" id="signin" type="button" title="Sign in with GitHub">Sign in</button>' : ''}<button class="btn em" id="add" type="button">List your app</button></div>`;
   $('#add').onclick = openSubmit;
   const si = $('#signin');
   if (si) si.onclick = () => signIn();
 }
 
 // ---------- tiles ----------
-const glyph = (n) => esc(String(n).replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2));
-function tile(p, size) {
-  const t = size ?? p.tier ?? 1;
-  const ic = p.icon && t >= 2 ? `<img src="${esc(p.icon)}" alt="" loading="lazy" onerror="this.remove()">` : '';
-  return `<a class="tile t${t}" style="background:${esc(p.color)}" href="${esc(p.path || '/p/' + p.slug)}" data-nav aria-label="${esc(p.name)}${p.rank ? ', rank ' + p.rank : ''}">
-    <i class="g">${ic}${ic && t >= 4 ? '' : glyph(p.name)}</i>${p.rank ? `<span class="h">#${p.rank}</span>` : ''}<b>${esc(p.name)}</b><span>${esc(p.tagline || '')}</span>
-    ${p.forSale ? '<em class="sale">For sale</em>' : ''}${p.isDemo ? '<small class="demo">demo</small>' : ''}</a>`;
+// Color says what kind of app it is; size says how much engagement it earned.
+const CAT_COLORS = { Productivity: '#0a4a35', 'Dev tools': '#0b7f56', Design: '#0d6e74', Writing: '#43206f', Finance: '#566b12', Health: '#2a7d2e', Fun: '#e0115f', Other: '#333436' };
+const catColor = (c) => CAT_COLORS[c] || CAT_COLORS.Other;
+const pathFor = (p) => esc(p.path || '/p/' + p.slug);
+const iconImg = (p) => (p.icon ? `<img src="${esc(p.icon)}" alt="" loading="lazy" onerror="this.remove()">` : '');
+
+// One- or two-letter symbols. When two apps want the same one, the later takes its next free letter, as elements do (Mg, Mn).
+function symbolsFor(list) {
+  const out = new Map(), used = new Set();
+  const cap = (a) => a.charAt(0).toUpperCase() + a.slice(1).toLowerCase();
+  for (const p of [...list].sort((a, b) => a.slug.localeCompare(b.slug))) {
+    const ch = [...String(p.name).replace(/[^\p{L}\p{N}]/gu, '')];
+    const options = ch.slice(1).map((c) => cap(ch[0] + c));
+    const pick = options.find((o) => !used.has(o)) || options[0] || cap(ch[0] || '?');
+    used.add(pick);
+    out.set(p.slug, pick);
+  }
+  return out;
+}
+let SYM = new Map();
+const symbol = (p) => esc(SYM.get(p.slug) || symbolsFor([p]).get(p.slug));
+
+const bar = (p) => `<a class="launch" style="background:${catColor(p.category)}" href="${pathFor(p)}" data-nav><i>${symbol(p)}</i><div><b>${esc(p.name)}</b><span>${esc(p.tagline || '')}</span></div></a>`;
+
+// Columns x rows for tiers 1 to 5.
+const SPANS = { wide: [, [1, 1], [2, 1], [2, 2], [3, 3], [4, 4]], phone: [, [1, 1], [2, 1], [2, 2], [4, 2], [4, 3]] };
+
+// Places every tile in the first gap it fits, and lists the cells left over.
+function pack(list, cols, spans) {
+  const taken = [];
+  const free = (r, c, w, h) => { for (let y = r; y < r + h; y++) for (let x = c; x < c + w; x++) if (taken[y]?.[x]) return false; return true; };
+  const placed = list.map((p) => {
+    const [w, h] = spans[p.tier] || spans[1];
+    for (let r = 0; ; r++) for (let c = 0; c + w <= cols; c++) if (free(r, c, w, h)) {
+      for (let y = r; y < r + h; y++) { taken[y] ??= []; for (let x = c; x < c + w; x++) taken[y][x] = true; }
+      return { p, r, c, w, h };
+    }
+  });
+  const holes = [];
+  taken.forEach((row, r) => { for (let c = 0; c < cols; c++) if (!row[c]) holes.push({ r, c }); });
+  return { cols, placed, holes };
 }
 
+// Picks the column count that keeps the table wide and leaves the fewest gaps.
+function layout(list, width) {
+  const phone = width < 600;
+  const spans = phone ? SPANS.phone : SPANS.wide;
+  if (phone) return pack(list, list.length > 80 ? 6 : 4, spans);
+  const area = list.reduce((n, p) => n + spans[p.tier || 1][0] * spans[p.tier || 1][1], 0);
+  const max = Math.max(6, Math.floor(width / 68));
+  const ideal = Math.min(max, Math.max(6, Math.sqrt(area * (width < 900 ? 1.7 : 2.8))));
+  let best;
+  for (let cols = Math.max(6, Math.floor(ideal) - 3); cols <= Math.min(max, Math.ceil(ideal) + 3); cols++) {
+    const l = pack(list, cols, spans);
+    l.cost = l.holes.length * 0.35 + Math.abs(cols - ideal);
+    if (!best || l.cost < best.cost) best = l;
+  }
+  return best;
+}
+
+let gridWatch;
+function renderGrid(el, list, none = 'No apps match.') {
+  let last = 0;
+  const at = (r, c, w = 1, h = 1) => `grid-area:${r + 1}/${c + 1}/span ${h}/span ${w}`;
+  const draw = () => {
+    const width = el.clientWidth;
+    if (!width || width === last) return;
+    last = width;
+    hideCard();
+    if (!list.length) { el.style.cssText = ''; el.innerHTML = `<p class="none">${none}</p>`; return; }
+    const l = layout(list, width);
+    const cell = width / l.cols;
+    el.style.gridTemplateColumns = `repeat(${l.cols},minmax(0,1fr))`;
+    el.style.gridAutoRows = `${Math.round(Math.max(56, Math.min(132, cell * 0.9)))}px`;
+    el.classList.toggle('named', cell >= 76);
+    el.innerHTML = l.placed.map(({ p, r, c, w, h }) => `<a class="tile t${p.tier || 1}" style="background:${catColor(p.category)};${at(r, c, w, h)}" href="${pathFor(p)}" data-tile="${esc(p.slug)}" data-nav
+        aria-label="${esc(p.name)}, ${esc(p.category || '')}${p.gpi > 0 ? `, rank ${p.rank}` : ''}">
+        ${p.gpi > 0 ? `<em class="rank">#${p.rank}</em>` : ''}${p.tier >= 3 ? iconImg(p) : ''}<i>${symbol(p)}</i><b>${esc(p.name)}</b>${p.tier >= 2 ? `<span>${esc(p.tagline || '')}</span>` : ''}
+        ${p.forSale ? '<em class="sale" title="For sale"></em>' : ''}</a>`).join('')
+      + l.holes.map(({ r, c }, i) => (i ? `<div class="hole" style="${at(r, c)}"></div>` : `<button class="hole" type="button" data-add style="${at(r, c)}" aria-label="List your app"><i>+</i><b>Your app</b></button>`)).join('');
+    el.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
+  };
+  gridWatch?.disconnect();
+  gridWatch = new ResizeObserver(draw);
+  gridWatch.observe(el);
+  draw();
+  bindCard(el, list);
+}
+
+// ---------- the card that opens from a tile ----------
+let cardTimer;
+function hideCard() {
+  clearTimeout(cardTimer);
+  $('#card')?.remove();
+  $('.tile.on')?.classList.remove('on');
+}
+function showCard(a, p) {
+  clearTimeout(cardTimer);
+  if (a.classList.contains('on')) return;
+  hideCard();
+  a.classList.add('on');
+  const card = document.createElement('div');
+  card.id = 'card';
+  card.innerHTML = `<div class="who"><i style="background:${catColor(p.category)}">${symbol(p)}</i><div><b>${esc(p.name)}</b><span>${esc(p.kind === 'place' ? p.address || '' : p.category || '')}</span></div></div>
+    ${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}
+    <small>${p.gpi > 0 ? `#${p.rank} on the grid, score ${p.gpi}` : 'No engagement yet'}${p.forSale ? ' · For sale' : ''}${p.isDemo ? ' · Demo' : ''}</small>
+    <div class="row">${p.kind === 'place' ? '' : `<a class="btn em" href="/go/${esc(p.slug)}" target="_blank" rel="noopener">Open app ↗</a>`}<a class="btn ghost" href="${pathFor(p)}" data-nav>Details</a></div>`;
+  document.body.append(card);
+  const t = a.getBoundingClientRect(), k = card.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+  // Grow from the tile's lower right corner, and flip or slide to stay on screen.
+  const x = Math.max(8, Math.min(vw - k.width - 8, t.left + Math.min(t.width * 0.7, 120)));
+  const below = t.top + Math.min(t.height * 0.8, 110);
+  const y = below + k.height > innerHeight - 8 ? Math.max(8, t.top - k.height + 12) : below;
+  card.style.left = `${x + scrollX}px`;
+  card.style.top = `${y + scrollY}px`;
+  card.onpointerenter = () => clearTimeout(cardTimer);
+  card.onpointerleave = (e) => { if (e.pointerType === 'mouse') cardTimer = setTimeout(hideCard, 200); };
+}
+function bindCard(el, list) {
+  const find = (e) => { const a = e.target.closest('[data-tile]'); return a && [a, list.find((p) => p.slug === a.dataset.tile)]; };
+  el.onpointerover = (e) => { const f = e.pointerType === 'mouse' && find(e); if (f) { clearTimeout(cardTimer); cardTimer = setTimeout(() => showCard(...f), $('#card') ? 60 : 120); } };
+  el.onpointerout = (e) => { if (e.pointerType === 'mouse' && !e.relatedTarget?.closest?.('#card')) { clearTimeout(cardTimer); cardTimer = setTimeout(hideCard, 200); } };
+  // A finger can't hover, so the first tap opens the card. Mouse clicks and the keyboard go to the app's page.
+  el.onclick = (e) => {
+    const f = find(e);
+    if (!f || e.metaKey || e.ctrlKey || e.shiftKey || !(e.pointerType === 'touch' || e.pointerType === 'pen')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    showCard(...f);
+  };
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#card,[data-tile]')) hideCard(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCard(); });
+
 // ---------- views ----------
-let filter = { cat: 'All', q: '' };
+const SORTS = {
+  top: ['Engagement', (a, b) => a.rank - b.rank],
+  new: ['Newest', (a, b) => (b.createdAt || 0) - (a.createdAt || 0) || a.rank - b.rank],
+  az: ['A to Z', (a, b) => a.name.localeCompare(b.name)],
+};
+const filter = { cat: '', q: '', sort: 'top' };
 async function viewGrid(niche) {
   const data = await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : ''));
-  const nicheInfo = niche ? CFG.niches.find((n) => n.slug === niche) : null;
-  document.title = nicheInfo ? `${nicheInfo.name} · Comuna` : 'Comuna · the free front page for AI-built apps';
-  const draw = () => {
-    const q = filter.q.toLowerCase();
-    const list = data.grid.filter((p) => (filter.cat === 'All' || p.category === filter.cat) && (!q || `${p.name} ${p.tagline}`.toLowerCase().includes(q)));
-    $('#grid').innerHTML = list.map((p) => tile(p)).join('') || `<p style="color:#fff;padding:12px;grid-column:1/-1">No projects match.</p>`;
-  };
-  const cats = ['All', ...CFG.categories];
+  const info = niche ? CFG.niches.find((n) => n.slug === niche) : null;
+  document.title = info ? `${info.name} · Comuna` : 'Comuna · the periodic table of AI-built apps';
+  const all = [...data.fresh, ...data.grid];
+  // Some sites escape their description twice.
+  for (const p of all) p.tagline = (p.tagline || '').replace(/&amp;/g, '&');
+  SYM = symbolsFor(all);
+  // Only offer categories that have something in them.
+  const cats = CFG.categories.filter((c) => data.grid.some((p) => p.category === c));
+  if (!cats.includes(filter.cat)) filter.cat = '';
+  const niches = CFG.niches.filter((n) => n.slug !== niche && n.kind !== 'places');
   app.innerHTML = `
-    <section class="hero"><h1>${nicheInfo ? esc(nicheInfo.name) : 'The free front page for AI-built apps'}</h1>
-      <p>${nicheInfo ? esc(nicheInfo.description || '') : 'List your app for free with just its address. The more real people visit, share, save and come back to it, the more of the grid it owns.'}</p></section>
-    <div class="filters">${cats.map((c) => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === filter.cat}">${esc(c)}</button>`).join('')}
-      <input id="q" type="search" placeholder="Search projects" aria-label="Search projects" value="${esc(filter.q)}"></div>
-    ${CFG.niches.some((n) => n.kind !== 'places') ? `<div class="row">${niche ? '<a class="chip" href="/" data-nav>All niches</a>' : ''}${CFG.niches.filter((n) => n.slug !== niche && n.kind !== 'places').map((n) => `<a class="chip" href="/n/${esc(n.slug)}" data-nav>${esc(n.name)}</a>`).join('')}</div>` : ''}
-    <h2 class="sec">New today <small>Fresh launches get a wide tile for 72 hours before ranking starts</small></h2>
-    <div class="lane">${data.fresh.map((p) => tile(p, 2)).join('') || '<p class="muted">No launches in the last 72 hours. <button class="btn em" type="button" data-add>List yours</button></p>'}</div>
-    <h2 class="sec">The grid <small>${data.grid.length} projects ranked by Genuine Popularity Index</small></h2>
-    <div class="tiers">${CFG.tiers.map((t) => `<span><i style="width:${[0, 8, 16, 16, 24, 32][t.size]}px;height:${[0, 8, 8, 16, 24, 32][t.size]}px"></i>${t.name}</span>`).join('')}</div>
-    ${data.grid.length ? '<div class="grid" id="grid"></div>' : '<div class="empty"><h2>The grid is waiting for its first projects</h2><p class="muted">New listings spend 72 hours in the launch lane, then take their place here.</p><button class="btn em" type="button" data-add>List your site free</button></div>'}`;
-  if (data.grid.length) draw();
-  app.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { filter.cat = b.dataset.c; app.querySelectorAll('[data-c]').forEach((x) => x.setAttribute('aria-pressed', x === b)); if (data.grid.length) draw(); });
-  const qi = $('#q');
-  qi.oninput = () => { filter.q = qi.value; if (data.grid.length) draw(); };
-  app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
+    <section class="hero"><h1>${info ? esc(info.name) : 'The periodic table of AI-built apps.'}</h1>
+      <p>${info ? esc(info.description || '') : 'Every app earns its space through genuine engagement.'}</p></section>
+    <div class="search"><input id="q" type="search" placeholder="Search apps" aria-label="Search apps" value="${esc(filter.q)}">
+      <select id="cat" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option ${c === filter.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <select id="sort" aria-label="Sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === filter.sort ? 'selected' : ''}>Sort: ${n}</option>`).join('')}</select></div>
+    ${niches.length || niche ? `<div class="row">${niche ? '<a class="chip" href="/" data-nav>All apps</a>' : ''}${niches.map((n) => `<a class="chip" href="/n/${esc(n.slug)}" data-nav>${esc(n.name)}</a>`).join('')}</div>` : ''}
+    <h2 class="sec" id="new">Fresh launches</h2>
+    <div class="lane">${data.fresh.map(bar).join('')}${data.fresh.length < 4 ? `<button class="launch open" type="button" data-add><i>+</i><div><b>Your app</b><span>${data.fresh.length ? 'List it free.' : 'No launches in the last 72 hours. List yours free.'}</span></div></button>` : ''}</div>
+    <div class="gridhead"><h2 class="sec">The grid</h2><div class="legend">${cats.map((c) => `<button type="button" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}</div></div>
+    ${data.grid.length ? '<div class="grid" id="grid"></div>' : '<div class="empty"><h2>The grid is waiting for its first apps</h2><p class="muted">New listings spend 72 hours in Fresh launches, then take their place here.</p><button class="btn em" type="button" data-add>List your app</button></div>'}
+    <p class="motto">Placement is earned, never bought.</p>
+    <p class="muted center">Color shows the category. Size shows how much real engagement an app has earned.</p>`;
+  const draw = () => {
+    const q = filter.q.trim().toLowerCase();
+    app.querySelectorAll('[data-c]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.c === filter.cat));
+    $('#cat').value = filter.cat;
+    if (!data.grid.length) return;
+    const list = data.grid.filter((p) => (!filter.cat || p.category === filter.cat) && (!q || `${p.name} ${p.tagline || ''} ${p.category || ''}`.toLowerCase().includes(q)));
+    renderGrid($('#grid'), list.sort(SORTS[filter.sort][1]));
+  };
+  draw();
+  $('#q').oninput = (e) => { filter.q = e.target.value; draw(); };
+  $('#cat').onchange = (e) => { filter.cat = e.target.value; draw(); };
+  $('#sort').onchange = (e) => { filter.sort = e.target.value; draw(); };
+  app.querySelectorAll('[data-c]').forEach((b) => b.onclick = () => { filter.cat = filter.cat === b.dataset.c ? '' : b.dataset.c; draw(); });
+  app.querySelectorAll('.lane [data-add],.empty [data-add]').forEach((b) => b.onclick = openSubmit);
 }
 
 // A local category: the heat grid of places, then the ranked list.
@@ -100,7 +244,7 @@ async function viewCategory(city, cat) {
   const draw = () => {
     const q = filter.q.toLowerCase();
     const list = data.grid.filter((p) => !q || `${p.name} ${p.address || ''}`.toLowerCase().includes(q));
-    $('#grid').innerHTML = list.map((p) => tile(p)).join('') || '<p style="color:#fff;padding:12px;grid-column:1/-1">No places match.</p>';
+    renderGrid($('#grid'), list, 'No places match.');
     $('#ranked').innerHTML = list.map((p) => `<li><a href="${esc(p.path)}" data-nav><b>${esc(p.name)}</b></a>${p.neighborhood ? ` <span class="tag">${esc(p.neighborhood)}</span>` : ''}${p.address ? ` <span class="muted">${esc(p.address)}</span>` : ''}${p.reason ? `<br><small class="muted">${esc(p.reason)}</small>` : ''}</li>`).join('');
   };
   app.innerHTML = `
@@ -108,7 +252,6 @@ async function viewCategory(city, cat) {
     <section class="hero"><h1>${esc(n.name)}</h1><p>${esc(n.intro || n.description || '')}</p></section>
     <div class="filters"><input id="q" type="search" placeholder="Search ${esc(CFG.cats[cat].noun)}" aria-label="Search" value="${esc(filter.q)}"></div>
     <h2 class="sec">The grid <small>${data.grid.length} ${esc(CFG.cats[cat].noun)}. Bigger tiles get more calls, directions, shares and saves.</small></h2>
-    <div class="tiers">${CFG.tiers.map((t) => `<span><i style="width:${[0, 8, 16, 16, 24, 32][t.size]}px;height:${[0, 8, 8, 16, 24, 32][t.size]}px"></i>${t.name}</span>`).join('')}</div>
     <div class="grid" id="grid"></div>
     <h2 class="sec">Ranked list</h2><ol class="ranked" id="ranked"></ol>
     <p class="muted">Place data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). <a href="/methodology">How the ranking works</a></p>`;
@@ -140,7 +283,7 @@ async function viewProfile(slug) {
     ${place && p.city ? `<p class="crumbs"><a href="/">Home</a> › <a href="/${esc(p.city)}">${esc(CFG.cities[p.city]?.name || '')}</a> › <a href="/${esc(p.city)}/${esc(p.cat)}" data-nav>${esc(CFG.cats[p.cat]?.name || '')}</a></p>` : ''}
     <div class="profile">
       <div>
-        <div class="phead" style="background:${esc(p.color)}">${p.icon ? `<img class="ic" src="${esc(p.icon)}" alt="" onerror="this.remove()">` : ''}
+        <div class="phead" style="background:${catColor(p.category)}">${p.icon ? `<img class="ic" src="${esc(p.icon)}" alt="" onerror="this.remove()">` : ''}
           <div><h1>${esc(p.name)}</h1><p>${esc(p.tagline || p.host)}</p></div></div>
         <div class="stats">
           <div><strong>${p.fresh ? 'New' : '#' + (p.rank ?? '–')}</strong><small>${p.fresh ? 'In the launch lane' : place && p.cat ? `of ${p.totalProjects} ${esc(CFG.cats[p.cat]?.noun || '')}` : `Rank of ${p.totalProjects}`}</small></div>
@@ -283,9 +426,9 @@ function bindCopy(root) {
 
 async function viewMe() {
   if (!ME.user) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Sign in to see your projects</h2>${CFG.signIn ? '<button class="btn" id="si2" type="button">Sign in with GitHub</button>' : ''}</div>`; const s = $('#si2'); if (s) s.onclick = () => signIn('/me'); return; }
-  document.title = 'My projects · Comuna';
-  app.innerHTML = `<section class="hero"><h1>My projects</h1><p>Share each project's link to grow its tile. Open a project to get its badge and signup webhook.</p></section>
-    ${ME.projects.length ? `<div class="lane" style="flex-wrap:wrap">${ME.projects.map((p) => (p.status === 'live' ? tile(p, 2) : `<div class="box"><h3>${esc(p.name)}</h3><p class="muted">${p.status === 'pending' ? 'Waiting for a quick look before it goes live.' : 'Not on the grid.'}</p></div>`)).join('')}</div>` : '<div class="empty"><h2>No projects yet</h2><button class="btn em" type="button" data-add>List your site free</button></div>'}`;
+  document.title = 'My apps · Comuna';
+  app.innerHTML = `<section class="hero"><h1>My apps</h1><p>Share each app's link to grow its tile. Open an app to get its badge and signup webhook.</p></section>
+    ${ME.projects.length ? `<div class="lane">${ME.projects.map((p) => (p.status === 'live' ? bar(p) : `<div class="box"><h3>${esc(p.name)}</h3><p class="muted">${p.status === 'pending' ? 'Waiting for a quick look before it goes live.' : 'Not on the grid.'}</p></div>`)).join('')}</div>` : '<div class="empty"><h2>No apps yet</h2><button class="btn em" type="button" data-add>List your app free</button></div>'}`;
   app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
 }
 
@@ -371,7 +514,7 @@ function viewAbout() {
     <p>Each action is multiplied by how genuine the person looks: how long their account has existed and how widely they engage, whether they passed a human check, and whether they are independent of the maker. The maker's own visits count zero. Groups of new accounts voting together from the same network share one vote.</p>
     <h2>Limits</h2>
     <p>One person adds at most 8 points to a project. No single source can supply more than 40% of a project's points. Sudden spikes from new accounts are held for review. Every point halves after 7 days and is gone after 30, so the grid shows what is popular now.</p>
-    <h2>Tile sizes</h2><p>Top 1% get a hero tile, the next 4% large, the next 10% medium, the next 20% wide, and everyone else a pixel. New listings spend their first 72 hours in the launch lane.</p></article>`;
+    <h2>Tile sizes and colors</h2><p>A tile's color is its category and its two letters are its symbol. Neither affects rank. Top 1% get a hero tile, the next 4% large, the next 10% medium, the next 20% wide, and everyone else a pixel. New listings spend their first 72 hours in the launch lane.</p></article>`;
 }
 
 // ---------- submit ----------
@@ -401,7 +544,7 @@ $('#subf').onsubmit = async (e) => {
     ME = await api('/api/me');
     renderNav();
     navigate(`/p/${r.slug}`);
-    toast(`${r.name} is live in New today. Share your link to grow it.`);
+    toast(`${r.name} is live in Fresh launches. Share your link to grow it.`);
   } catch (er) {
     $('#subnote').textContent = er.message;
     if (er.data?.slug) $('#subnote').innerHTML = `${esc(er.message)}. <a href="/p/${esc(er.data.slug)}" data-nav>See its listing</a>`;
@@ -426,6 +569,7 @@ async function route() {
   const initial = firstRoute;
   firstRoute = false;
   window.scrollTo(0, 0);
+  hideCard();
   try {
     let m;
     const seg = p.split('/').filter(Boolean);
@@ -440,6 +584,7 @@ async function route() {
     else if (p === '/me') await viewMe();
     else if (p === '/admin') await viewAdmin();
     else await viewGrid(CFG.hostNiche);
+    if (location.hash === '#new') $('#new')?.scrollIntoView();
   } catch (e) {
     app.innerHTML = `<p>Something went wrong: ${esc(e.message)}</p>`;
   }
