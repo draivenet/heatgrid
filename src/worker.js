@@ -1,4 +1,4 @@
-import { score, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY, WINDOW_DAYS } from './gpi.js';
+import { score, trend, TREND_DAYS, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY, WINDOW_DAYS } from './gpi.js';
 import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
 import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
@@ -182,6 +182,7 @@ async function apiConfig(ctx) {
     openSubmit: openSubmit(env),
     categories: CATEGORIES,
     tiers: TIERS,
+    trendDays: TREND_DAYS,
     labels: LABELS,
     signals: SIGNALS,
     niches,
@@ -478,6 +479,15 @@ async function apiMe(ctx) {
     user: { login: ctx.user.login, name: ctx.user.name, avatar: ctx.user.avatar, isAdmin: !!ctx.user.is_admin },
     projects: projects.map((p) => ({ ...publicProject(p), webhookSecret: p.webhook_secret, status: p.status })),
   });
+}
+
+// The apps this person saved, newest first.
+async function apiSaved(ctx) {
+  if (!ctx.user) return err(401, 'Sign in to see your saved apps');
+  const rows = (await ctx.env.DB.prepare(
+    "SELECT p.* FROM events e JOIN projects p ON p.id = e.project_id WHERE e.user_id = ? AND e.type = 'save' AND p.status = 'live' ORDER BY e.created_at DESC LIMIT 200"
+  ).bind(ctx.user.id).all()).results;
+  return json({ saved: rows.map(publicProject) });
 }
 
 // Maker's site reports a confirmed signup or purchase.
@@ -819,7 +829,7 @@ async function listPage(ctx, nicheSlug) {
   const items = await memo(`list|${n?.slug || ''}`, async () => (await db.prepare(
     `SELECT * FROM projects WHERE status = 'live' ${n ? 'AND niche = ?' : "AND kind != 'place' AND niche IS NULL"} ORDER BY (rank IS NULL), rank, created_at DESC LIMIT 200`
   ).bind(...(n ? [n.slug] : [])).all()).results.map((p) => ({ ...p, path: `/p/${p.slug}` })));
-  const title = n ? n.name : `${brand}: the free front page for AI-built apps`;
+  const title = n ? n.name : 'The periodic table of AI-built apps';
   const path = n ? `/n/${n.slug}` : '/';
   const opts = { title, intro: n ? (n.intro || n.description) : 'Every AI-built app listed here holds a tile; real engagement decides its size.', items, origin: ctx.url.origin, brand, path, updatedAt: items[0]?.scored_at, noun: n ? 'entries' : 'AI-built apps' };
   return withSsr(ctx, { title: n ? `${n.name} · ${brand}` : null, description: opts.intro, head: listHead(opts), body: listHtml(opts) });
@@ -1032,7 +1042,9 @@ export async function rebuild(env) {
       visitorIds: new Set([...(known?.visitorIds || []), p.submit_visitor].filter(Boolean)),
       ipHashes: new Set([...(known?.ipHashes || []), p.submit_ip].filter(Boolean)),
     };
-    const r = score(evByProject.get(p.id) || [], { now: t, actors, maker });
+    const evs = evByProject.get(p.id) || [];
+    const r = score(evs, { now: t, actors, maker });
+    p.trend = trend(evs, { now: t, actors, maker });
     p.gpi = r.gpi;
     p.breakdown = JSON.stringify({ S: Math.round(r.S * 10) / 10, bySignal: r.bySignal, counts: r.counts, discounted: r.discounted, held: held.get(p.id) || 0, people: r.people, visitors: visitors.get(p.id) || 0 });
   }
@@ -1056,7 +1068,7 @@ export async function rebuild(env) {
     .bind(p.gpi, p.rank ?? null, p.tier, p.breakdown, t, p.id));
   const tile = (p, extra = {}) => ({
     slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category,
-    niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo,
+    niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo, createdAt: p.created_at, trend: p.trend,
     kind: p.kind || 'site', claimed: p.claimed !== 0, locality: p.locality, address: p.address, neighborhood: p.neighborhood,
     path: pathOf(p, nicheBy.get(p.niche)), ...extra,
   });
@@ -1134,6 +1146,7 @@ export default {
       else if (path === '/api/config') res = await apiConfig(ctx);
       else if (path === '/api/grid') res = await apiGrid(ctx);
       else if (path === '/api/me') res = await apiMe(ctx);
+      else if (path === '/api/saved') res = await apiSaved(ctx);
       else if (path === '/api/human' && req.method === 'POST') res = await apiHuman(ctx);
       else if (path === '/api/submit' && req.method === 'POST') res = await apiSubmit(ctx, waitUntil);
       else if (path.startsWith('/api/admin/')) res = await apiAdmin(ctx, path, waitUntil);

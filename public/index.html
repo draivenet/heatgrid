@@ -3,17 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Comuna · the free front page for AI-built apps</title>
+<title>Comuna · the periodic table of AI-built apps</title>
 <meta name="description" content="List your AI-built or vibe-coded app for free. Real engagement, not money, decides how much of the grid it owns.">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="top"><div class="wrap bar1">
-  <a href="/" class="brand" data-nav>Comuna</a>
-  <nav id="nav"></nav>
+  <a href="/" class="brand" data-nav aria-label="Comuna">comuna<span>.</span></a>
+  <nav id="nav" aria-label="Main"></nav>
 </div></header>
 <main id="app" class="wrap"><p class="muted">Loading…</p></main>
 <footer><div class="wrap">
@@ -21,7 +22,7 @@
 </div></footer>
 
 <dialog id="submit"><form id="subf" class="pad">
-  <h2>List your site, free</h2>
+  <h2>List your app, free</h2>
   <label for="url">Your website</label>
   <input id="url" name="url" type="text" inputmode="url" placeholder="yourapp.com" required autocomplete="url">
   <p class="muted" id="subnote">That's all we need. We read your page and check it automatically. Most sites go live right away.</p>
@@ -35,6 +36,8 @@
   <div id="ts-human"></div>
   <div class="row"><button class="btn ghost" type="button" data-close>Cancel</button></div>
 </div></dialog>
+
+<nav id="tabs" aria-label="Sections"></nav>
 
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
