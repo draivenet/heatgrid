@@ -9,6 +9,7 @@ export const PER_PERSON_CAP = 8;
 export const SOURCE_SHARE_CAP = 0.4;
 export const SOURCE_CAP_FLOOR = 20;
 export const RING_MIN = 3;
+export const TREND_DAYS = 3;
 
 export const WEIGHTS = {
   click: 1,    // outbound click to the maker's site, once per person per day
@@ -146,6 +147,9 @@ export function score(events, { now = Date.now(), actors = new Map(), maker = nu
   const people = [...perActor.values()].filter((a) => a.total > 0).length;
   return { S, gpi: gpiFromPoints(S), bySignal, counts, discounted, people };
 }
+
+// Trending: the same genuine points and caps, counting only the last few days.
+export const trend = (events, opts) => Math.round(100 * score(events.filter((e) => opts.now - e.created_at <= TREND_DAYS * DAY), opts).S) / 100;
 
 export const gpiFromPoints = (S) => Math.round(100 * Math.log10(1 + Math.max(0, S)));
 

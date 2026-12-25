@@ -40,15 +40,29 @@ function ensureHuman() {
 const signIn = (next = location.pathname) => { location.href = (CFG.devLogin && !CFG.signInGithub ? '/auth/dev?next=' : '/auth/github?next=') + encodeURIComponent(next); };
 
 // ---------- nav ----------
+const TABS = [
+  ['/', 'Discover', '<path d="M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z" fill="currentColor" stroke="none"/>'],
+  ['/trending', 'Trending', '<path d="m2 18 7-8 5 5 7-9M15 5h6v6"/>'],
+  ['/new', 'New', '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>'],
+  ['/saved', 'Saved', '<path d="M5 3h14v18l-7-6-7 6z"/>'],
+];
 function renderNav() {
   const u = ME.user;
-  $('#nav').innerHTML = `<div class="links"><a href="/" data-nav>Discover</a><a href="/#new" data-nav>New launches</a><a href="/about" data-nav>How it works</a>
-    ${u ? `<a href="/me" data-nav>My apps</a>${u.isAdmin ? `<a href="/admin" data-nav>Admin${ME.waiting ? ` (${ME.waiting})` : ''}</a>` : ''}` : ''}</div>
-    <div class="acts">${u ? '<a class="btn ghost" href="/auth/logout">Sign out</a>'
-      : CFG.signIn ? '<button class="btn ghost" id="signin" type="button" title="Sign in with GitHub">Sign in</button>' : ''}<button class="btn em" id="add" type="button">List your app</button></div>`;
+  $('#nav').innerHTML = `<div class="links">${TABS.map(([h, n]) => `<a class="tab" href="${h}" data-nav>${n}</a>`).join('')}<a href="/about" data-nav>How it works</a>
+    ${u ? `<a href="/me" data-nav>My apps</a>${u.isAdmin ? `<a href="/admin" data-nav>Admin${ME.waiting ? ` (${ME.waiting})` : ''}</a>` : ''}` : ''}
+    ${u ? '<a class="small" href="/auth/logout">Sign out</a>' : CFG.signIn ? '<button class="small" type="button" data-signin>Sign in with GitHub</button>' : ''}</div>
+    <div class="acts">${u ? '<a class="btn ghost big" href="/auth/logout">Sign out</a>'
+      : CFG.signIn ? '<button class="btn ghost big" type="button" title="Sign in with GitHub" data-signin>Sign in</button>' : ''}<button class="btn em" id="add" type="button">List <span class="big">your</span> app</button>
+      <button id="menu" type="button" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="30" fill="none" stroke="currentColor" stroke-width="3"><path d="M2 5h20M2 12h20M2 19h20"/></svg></button></div>`;
+  $('#tabs').innerHTML = TABS.map(([h, n, d]) => `<a href="${h}" data-nav><svg viewBox="0 0 24 24" width="26" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">${d}</svg>${n}</a>`).join('');
   $('#add').onclick = openSubmit;
-  const si = $('#signin');
-  if (si) si.onclick = () => signIn();
+  $('#menu').onclick = () => setMenu(!$('.top').classList.contains('open'));
+  document.querySelectorAll('[data-signin]').forEach((b) => b.onclick = () => signIn());
+  markTab();
+}
+function setMenu(open) { $('.top').classList.toggle('open', open); $('#menu')?.setAttribute('aria-expanded', open); }
+function markTab() {
+  document.querySelectorAll('#nav .links a,#tabs a').forEach((a) => (a.getAttribute('href') === location.pathname ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 }
 
 // ---------- tiles ----------
@@ -74,38 +88,48 @@ function symbolsFor(list) {
 let SYM = new Map();
 const symbol = (p) => esc(SYM.get(p.slug) || symbolsFor([p]).get(p.slug));
 
-const bar = (p) => `<a class="launch" style="background:${catColor(p.category)}" href="${pathFor(p)}" data-nav><i>${symbol(p)}</i><div><b>${esc(p.name)}</b><span>${esc(p.tagline || '')}</span></div></a>`;
+const addBar = (n) => `<button class="launch open" type="button" data-add><i>+</i><div><b>Your app</b><span>${n ? 'List it free.' : 'No launches in the last 72 hours. List yours free.'}</span></div></button>`;
+const bar = (p, note) => `<a class="launch" style="background:${catColor(p.category)}" href="${pathFor(p)}" data-nav><i>${symbol(p)}</i><div><b>${esc(p.name)}</b><span>${note ? `${esc(note)}. ` : ''}${esc(p.tagline || '')}</span></div></a>`;
 
-// Columns x rows for tiers 1 to 5.
-const SPANS = { wide: [, [1, 1], [2, 1], [2, 2], [3, 3], [4, 4]], phone: [, [1, 1], [2, 1], [2, 2], [4, 2], [4, 3]] };
+// Width x height for tiers 1 to 5. The phone grid counts in half tiles, 12 across,
+// so that two wide tiles can sit side by side next to a hero.
+const WIDE = { unit: 1, spans: [, [1, 1], [2, 1], [2, 2], [3, 3], [4, 4]] };
+const PHONE = { unit: 2, spans: [, [2, 2], [4, 2], [4, 4], [6, 4], [6, 6]] };
+const PHONE_TOP3 = { unit: 2, spans: [, [2, 2], [3, 3], [4, 4], [6, 4], [6, 7]] };
 
-// Places every tile in the first gap it fits, and lists the cells left over.
-function pack(list, cols, spans) {
+// Places every tile in the first gap it fits, and lists the gaps left over.
+function pack(list, cols, { unit, spans }) {
   const taken = [];
   const free = (r, c, w, h) => { for (let y = r; y < r + h; y++) for (let x = c; x < c + w; x++) if (taken[y]?.[x]) return false; return true; };
+  const take = (r, c, w, h) => { for (let y = r; y < r + h; y++) { taken[y] ??= []; for (let x = c; x < c + w; x++) taken[y][x] = true; } };
   const placed = list.map((p) => {
     const [w, h] = spans[p.tier] || spans[1];
-    for (let r = 0; ; r++) for (let c = 0; c + w <= cols; c++) if (free(r, c, w, h)) {
-      for (let y = r; y < r + h; y++) { taken[y] ??= []; for (let x = c; x < c + w; x++) taken[y][x] = true; }
-      return { p, r, c, w, h };
-    }
+    for (let r = 0; ; r++) for (let c = 0; c + w <= cols; c++) if (free(r, c, w, h)) { take(r, c, w, h); return { p, r, c, w, h }; }
   });
   const holes = [];
-  taken.forEach((row, r) => { for (let c = 0; c < cols; c++) if (!row[c]) holes.push({ r, c }); });
-  return { cols, placed, holes };
+  const rows = taken.length;
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (free(r, c, 1, 1)) {
+    const n = r + unit <= rows && c + unit <= cols && free(r, c, unit, unit) ? unit : 1;
+    take(r, c, n, n);
+    holes.push({ r, c, w: n, h: n });
+  }
+  // Offer the first full-size gap to a new app.
+  holes.sort((a, b) => b.w - a.w);
+  return { cols, unit, placed, holes };
 }
 
 // Picks the column count that keeps the table wide and leaves the fewest gaps.
 function layout(list, width) {
-  const phone = width < 600;
-  const spans = phone ? SPANS.phone : SPANS.wide;
-  if (phone) return pack(list, list.length > 80 ? 6 : 4, spans);
-  const area = list.reduce((n, p) => n + spans[p.tier || 1][0] * spans[p.tier || 1][1], 0);
+  if (width < 600) {
+    const n = (t) => list.filter((p) => (p.tier || 1) === t).length;
+    return pack(list, 12, n(5) === 1 && n(2) === 2 && !n(4) && !n(3) ? PHONE_TOP3 : PHONE);
+  }
+  const area = list.reduce((n, p) => n + WIDE.spans[p.tier || 1][0] * WIDE.spans[p.tier || 1][1], 0);
   const max = Math.max(6, Math.floor(width / 68));
   const ideal = Math.min(max, Math.max(6, Math.sqrt(area * (width < 900 ? 1.7 : 2.8))));
   let best;
   for (let cols = Math.max(6, Math.floor(ideal) - 3); cols <= Math.min(max, Math.ceil(ideal) + 3); cols++) {
-    const l = pack(list, cols, spans);
+    const l = pack(list, cols, WIDE);
     l.cost = l.holes.length * 0.35 + Math.abs(cols - ideal);
     if (!best || l.cost < best.cost) best = l;
   }
@@ -123,15 +147,17 @@ function renderGrid(el, list, none = 'No apps match.') {
     hideCard();
     if (!list.length) { el.style.cssText = ''; el.innerHTML = `<p class="none">${none}</p>`; return; }
     const l = layout(list, width);
-    const cell = width / l.cols;
+    const phone = l.unit === 2;
+    const cell = width / l.cols * l.unit;
     el.style.gridTemplateColumns = `repeat(${l.cols},minmax(0,1fr))`;
-    el.style.gridAutoRows = `${Math.round(Math.max(56, Math.min(132, cell * 0.9)))}px`;
+    el.style.gridAutoRows = phone ? `${Math.max(21, Math.round(width * 0.062))}px` : `${Math.round(Math.max(56, Math.min(132, cell * 0.9)))}px`;
     el.classList.toggle('named', cell >= 76);
+    el.classList.toggle('phone', phone);
     el.innerHTML = l.placed.map(({ p, r, c, w, h }) => `<a class="tile t${p.tier || 1}" style="background:${catColor(p.category)};${at(r, c, w, h)}" href="${pathFor(p)}" data-tile="${esc(p.slug)}" data-nav
         aria-label="${esc(p.name)}, ${esc(p.category || '')}${p.gpi > 0 ? `, rank ${p.rank}` : ''}">
-        ${p.gpi > 0 ? `<em class="rank">#${p.rank}</em>` : ''}${p.tier >= 3 ? iconImg(p) : ''}<i>${symbol(p)}</i><b>${esc(p.name)}</b>${p.tier >= 2 ? `<span>${esc(p.tagline || '')}</span>` : ''}
+        ${p.rank ? `<em class="rank">#${p.rank}</em>` : ''}${p.tier >= 3 ? iconImg(p) : ''}<i>${symbol(p)}</i><b>${esc(p.name)}</b>${p.tier >= 2 ? `<span>${esc(p.tagline || '')}</span>` : ''}
         ${p.forSale ? '<em class="sale" title="For sale"></em>' : ''}</a>`).join('')
-      + l.holes.map(({ r, c }, i) => (i ? `<div class="hole" style="${at(r, c)}"></div>` : `<button class="hole" type="button" data-add style="${at(r, c)}" aria-label="List your app"><i>+</i><b>Your app</b></button>`)).join('');
+      + l.holes.map(({ r, c, w, h }, i) => (i || w < l.unit ? `<div class="hole" style="${at(r, c, w, h)}"></div>` : `<button class="hole" type="button" data-add style="${at(r, c, w, h)}" aria-label="List your app"><i>+</i><b>Your app</b></button>`)).join('');
     el.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
   };
   gridWatch?.disconnect();
@@ -157,7 +183,7 @@ function showCard(a, p) {
   card.id = 'card';
   card.innerHTML = `<div class="who"><i style="background:${catColor(p.category)}">${symbol(p)}</i><div><b>${esc(p.name)}</b><span>${esc(p.kind === 'place' ? p.address || '' : p.category || '')}</span></div></div>
     ${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}
-    <small>${p.gpi > 0 ? `#${p.rank} on the grid, score ${p.gpi}` : 'No engagement yet'}${p.forSale ? ' · For sale' : ''}${p.isDemo ? ' · Demo' : ''}</small>
+    <small>${p.note ? esc(p.note) : p.gpi > 0 ? `#${p.rank} on the grid, score ${p.gpi}` : 'No engagement yet'}${p.forSale ? ' · For sale' : ''}${p.isDemo ? ' · Demo' : ''}</small>
     <div class="row">${p.kind === 'place' ? '' : `<a class="btn em" href="/go/${esc(p.slug)}" target="_blank" rel="noopener">Open app ↗</a>`}<a class="btn ghost" href="${pathFor(p)}" data-nav>Details</a></div>`;
   document.body.append(card);
   const t = a.getBoundingClientRect(), k = card.getBoundingClientRect(), vw = document.documentElement.clientWidth;
@@ -193,14 +219,64 @@ const SORTS = {
   az: ['A to Z', (a, b) => a.name.localeCompare(b.name)],
 };
 const filter = { cat: '', q: '', sort: 'top' };
-async function viewGrid(niche) {
-  const data = await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : ''));
-  const info = niche ? CFG.niches.find((n) => n.slug === niche) : null;
-  document.title = info ? `${info.name} · Comuna` : 'Comuna · the periodic table of AI-built apps';
+// Fix up a fresh copy of the grid data and give every app its symbol.
+function prepare(data) {
   const all = [...data.fresh, ...data.grid];
   // Some sites escape their description twice.
   for (const p of all) p.tagline = (p.tagline || '').replace(/&amp;/g, '&');
   SYM = symbolsFor(all);
+  return all;
+}
+const bindAdd = () => app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
+const sizeLegend = () => `<div class="sizes" aria-label="Tile sizes, most to least engagement">${[...CFG.tiers].sort((a, b) => b.size - a.size).map((t) => `<span><i style="${['', 'width:9px;height:9px', 'width:18px;height:9px', 'width:14px;height:14px', 'width:18px;height:18px', 'width:23px;height:23px'][t.size]}"></i>${esc(t.name)}</span>`).join('')}</div>`;
+
+async function viewTrending() {
+  document.title = 'Trending · Comuna';
+  const days = CFG.trendDays || 3;
+  const all = prepare(await api('/api/grid')).filter((p) => p.trend > 0).sort((a, b) => b.trend - a.trend);
+  const n = all.length;
+  // Same size steps as the main grid, ranked by recent points only.
+  const list = all.map((p, i) => ({ ...p, rank: i + 1, tier: CFG.tiers.find((t) => i < Math.max(1, Math.round(t.upTo * n))).size, note: `#${i + 1} trending in the last ${days} days` }));
+  const grid = n >= 6; // Fewer than that looks like a broken table, so list them instead.
+  app.innerHTML = `<section class="hero"><h1>Trending</h1><p>Genuine engagement from the last ${days} days only.</p></section>
+    ${n ? `${grid ? '<div class="grid" id="grid" style="margin-top:20px"></div>' : `<div class="lane" style="margin-top:20px">${list.map((p, i) => bar(p, `#${i + 1}`)).join('')}</div>`}<p class="muted center" style="margin-top:12px">${n === 1 ? 'One app has' : `${n} apps have`} earned engagement in the last ${days} days. Updated every hour.</p>`
+      : `<div class="empty" style="margin-top:20px"><h2>Quiet right now</h2><p class="muted">No app has earned engagement in the last ${days} days. Open, share or save one to start a trend.</p><a class="btn em" href="/" data-nav>See all apps</a></div>`}`;
+  if (grid) renderGrid($('#grid'), list);
+}
+
+async function viewNew() {
+  document.title = 'New · Comuna';
+  const data = await api('/api/grid');
+  prepare(data);
+  const older = [...data.grid].sort(SORTS.new[1]).slice(0, 40);
+  const when = (p) => (p.createdAt ? `Listed ${new Date(p.createdAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}` : '');
+  app.innerHTML = `<section class="hero"><h1>New</h1><p>The latest apps, newest first.</p></section>
+    <h2 class="sec">Fresh launches <small>Last 72 hours</small></h2><div class="lane">${data.fresh.map((p) => bar(p)).join('')}${addBar(data.fresh.length)}</div>
+    ${older.length ? `<h2 class="sec">Earlier</h2><div class="lane">${older.map((p) => bar(p, when(p))).join('')}</div>` : ''}`;
+  bindAdd();
+}
+
+async function viewSaved() {
+  document.title = 'Saved · Comuna';
+  const head = '<section class="hero"><h1>Saved</h1><p>Apps you want to come back to.</p></section>';
+  const empty = (title, text, btn) => `${head}<div class="empty" style="margin-top:20px"><h2>${title}</h2><p class="muted">${text}</p>${btn}</div>`;
+  if (!ME.user) {
+    app.innerHTML = empty('Sign in to save apps', 'Your saved apps show up here on every device. Each save also helps the app grow its tile.', CFG.signIn ? '<button class="btn em" type="button" id="si3">Sign in with GitHub</button>' : '');
+    const b = $('#si3');
+    if (b) b.onclick = () => signIn('/saved');
+    return;
+  }
+  const [{ saved }, grid] = await Promise.all([api('/api/saved'), api('/api/grid')]);
+  prepare(grid);
+  app.innerHTML = saved.length ? `${head}<div class="lane" style="margin-top:20px">${saved.map((p) => bar(p)).join('')}</div>`
+    : empty('Nothing saved yet', 'Open an app and press Save to keep it here.', '<a class="btn em" href="/" data-nav>Browse apps</a>');
+}
+
+async function viewGrid(niche) {
+  const data = await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : ''));
+  const info = niche ? CFG.niches.find((n) => n.slug === niche) : null;
+  document.title = info ? `${info.name} · Comuna` : 'Comuna · the periodic table of AI-built apps';
+  prepare(data);
   // Only offer categories that have something in them.
   const cats = CFG.categories.filter((c) => data.grid.some((p) => p.category === c));
   if (!cats.includes(filter.cat)) filter.cat = '';
@@ -208,13 +284,14 @@ async function viewGrid(niche) {
   app.innerHTML = `
     <section class="hero"><h1>${info ? esc(info.name) : 'The periodic table of AI-built apps.'}</h1>
       <p>${info ? esc(info.description || '') : 'Every app earns its space through genuine engagement.'}</p></section>
-    <div class="search"><input id="q" type="search" placeholder="Search apps" aria-label="Search apps" value="${esc(filter.q)}">
+    <div class="search"><input id="q" type="search" placeholder="Search apps…" aria-label="Search apps" value="${esc(filter.q)}">
       <select id="cat" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option ${c === filter.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select id="sort" aria-label="Sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === filter.sort ? 'selected' : ''}>Sort: ${n}</option>`).join('')}</select></div>
     ${niches.length || niche ? `<div class="row">${niche ? '<a class="chip" href="/" data-nav>All apps</a>' : ''}${niches.map((n) => `<a class="chip" href="/n/${esc(n.slug)}" data-nav>${esc(n.name)}</a>`).join('')}</div>` : ''}
-    <h2 class="sec" id="new">Fresh launches</h2>
-    <div class="lane">${data.fresh.map(bar).join('')}${data.fresh.length < 4 ? `<button class="launch open" type="button" data-add><i>+</i><div><b>Your app</b><span>${data.fresh.length ? 'List it free.' : 'No launches in the last 72 hours. List yours free.'}</span></div></button>` : ''}</div>
-    <div class="gridhead"><h2 class="sec">The grid</h2><div class="legend">${cats.map((c) => `<button type="button" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}</div></div>
+    <div class="chips" role="group" aria-label="Category"><button type="button" data-c="">All</button>${cats.map((c) => `<button type="button" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}</div>
+    <h2 class="sec">Fresh launches${data.fresh.length > 4 ? ' <small><a href="/new" data-nav>See all</a></small>' : ''}</h2>
+    <div class="lane top4">${data.fresh.slice(0, 4).map((p) => bar(p)).join('')}${data.fresh.length < 4 ? addBar(data.fresh.length) : ''}</div>
+    <div class="gridhead"><h2 class="sec">The grid</h2><div class="legend">${cats.map((c) => `<button type="button" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}</div>${sizeLegend()}</div>
     ${data.grid.length ? '<div class="grid" id="grid"></div>' : '<div class="empty"><h2>The grid is waiting for its first apps</h2><p class="muted">New listings spend 72 hours in Fresh launches, then take their place here.</p><button class="btn em" type="button" data-add>List your app</button></div>'}
     <p class="motto">Placement is earned, never bought.</p>
     <p class="muted center">Color shows the category. Size shows how much real engagement an app has earned.</p>`;
@@ -570,6 +647,8 @@ async function route() {
   firstRoute = false;
   window.scrollTo(0, 0);
   hideCard();
+  setMenu(false);
+  markTab();
   try {
     let m;
     const seg = p.split('/').filter(Boolean);
@@ -581,10 +660,12 @@ async function route() {
     else if (isCity && seg.length === 2) await viewCategory(seg[0], seg[1]);
     else if ((m = p.match(/^\/p\/([a-z0-9-]+)/))) await viewProfile(m[1]);
     else if ((m = p.match(/^\/n\/([a-z0-9-]+)/))) await viewGrid(m[1]);
+    else if (p === '/trending') await viewTrending();
+    else if (p === '/new') await viewNew();
+    else if (p === '/saved') await viewSaved();
     else if (p === '/me') await viewMe();
     else if (p === '/admin') await viewAdmin();
     else await viewGrid(CFG.hostNiche);
-    if (location.hash === '#new') $('#new')?.scrollIntoView();
   } catch (e) {
     app.innerHTML = `<p>Something went wrong: ${esc(e.message)}</p>`;
   }

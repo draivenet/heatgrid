@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { score, assignTiers, trust, decay, DAY, isSpike, gpiFromPoints } from '../src/gpi.js';
+import { score, trend, assignTiers, trust, decay, DAY, isSpike, gpiFromPoints } from '../src/gpi.js';
 
 const now = Date.UTC(2026, 11, 12, 12);
 let id = 0;
@@ -77,4 +77,13 @@ test('spike detection', () => {
 test('gpi is a log curve', () => {
   assert.equal(gpiFromPoints(0), 0);
   assert.equal(gpiFromPoints(99), 200);
+});
+
+test('trending counts only the last 3 days, with the same trust rules', () => {
+  const fresh = ev('upvote', { visitor_id: 'a' });
+  const old = ev('upvote', { visitor_id: 'b', created_at: now - 4 * DAY });
+  assert.ok(trend([fresh, old], { now }) > 0);
+  assert.equal(trend([fresh, old], { now }), trend([fresh], { now }));
+  assert.equal(trend([old], { now }), 0);
+  assert.equal(trend([ev('upvote', { user_id: 7 })], { now, maker: { userIds: new Set([7]) } }), 0);
 });
