@@ -12,10 +12,17 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "heatgrid", "database_id": "f4ec77b0-3114-4583-9488-3f50e9e91e3d", "migrations_dir": "migrations" }
   ],
+  "routes": [
+    { "pattern": "comuna.si", "custom_domain": true },
+    { "pattern": "www.comuna.si", "custom_domain": true }
+  ],
+  "workers_dev": true,
   "triggers": { "crons": ["7 * * * *"] },
   "observability": { "enabled": true },
   "vars": {
     "BRAND_NAME": "Comuna",
+    // Main address. workers.dev and www redirect here. Leave empty to serve every address as is.
+    "CANONICAL_HOST": "",
     // Set once a real domain is chosen; niches then live at <niche>.<ROOT_DOMAIN>.
     "ROOT_DOMAIN": "",
     // Comma-separated GitHub logins that can open /admin.

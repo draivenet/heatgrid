@@ -1001,8 +1001,8 @@ export async function rebuild(env) {
 export default {
   async fetch(req, env, ectx) {
     const url = new URL(req.url);
-    // Once a custom domain is live, send the old workers.dev address there (GitHub sign-in only knows one).
-    if (env.CANONICAL_HOST && url.hostname !== env.CANONICAL_HOST && url.hostname.endsWith('.workers.dev')) {
+    // Once a custom domain is live, send the old workers.dev address and www there (GitHub sign-in only knows one).
+    if (env.CANONICAL_HOST && url.hostname !== env.CANONICAL_HOST && (url.hostname.endsWith('.workers.dev') || url.hostname === 'www.' + env.CANONICAL_HOST)) {
       url.hostname = env.CANONICAL_HOST;
       return Response.redirect(url.toString(), 301);
     }
