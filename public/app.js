@@ -65,7 +65,7 @@ let filter = { cat: 'All', q: '' };
 async function viewGrid(niche) {
   const data = await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : ''));
   const nicheInfo = niche ? CFG.niches.find((n) => n.slug === niche) : null;
-  document.title = nicheInfo ? `${nicheInfo.name} · Heatgrid` : 'Heatgrid · the free front page for AI-built apps';
+  document.title = nicheInfo ? `${nicheInfo.name} · Comuna` : 'Comuna · the free front page for AI-built apps';
   const draw = () => {
     const q = filter.q.toLowerCase();
     const list = data.grid.filter((p) => (filter.cat === 'All' || p.category === filter.cat) && (!q || `${p.name} ${p.tagline}`.toLowerCase().includes(q)));
@@ -96,7 +96,7 @@ async function viewCategory(city, cat) {
   if (!n) { app.innerHTML = '<div class="empty" style="margin-top:24px"><h2>Not found</h2><a class="btn" href="/">Home</a></div>'; return; }
   const data = await api(`/api/grid?niche=${encodeURIComponent(n.slug)}`);
   const c = CFG.cities[city];
-  document.title = `${n.name} · Heatgrid`;
+  document.title = `${n.name} · Comuna`;
   const draw = () => {
     const q = filter.q.toLowerCase();
     const list = data.grid.filter((p) => !q || `${p.name} ${p.address || ''}`.toLowerCase().includes(q));
@@ -120,7 +120,7 @@ async function viewCategory(city, cat) {
 async function viewProfile(slug) {
   let p;
   try { p = await api(`/api/project/${slug}`); } catch (e) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Project not found</h2><a class="btn" href="/" data-nav>Back to the grid</a></div>`; return; }
-  document.title = `${p.name} · Heatgrid`;
+  document.title = `${p.name} · Comuna`;
   const params = new URLSearchParams(location.search);
   const ref = params.get('r');
   const via = (() => { try { const h = new URL(document.referrer).hostname.replace(/^www\./, ''); return h && h !== location.hostname ? h : ''; } catch { return ''; } })();
@@ -171,7 +171,7 @@ async function viewProfile(slug) {
         ${p.sources.length ? `<p class="muted">Sources: ${p.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="nofollow noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`).join(', ')}</p>` : ''}
         ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">We added this listing from public information. Claim it free to manage it${p.kind === 'place' ? ' and keep its details right' : ', get your share link and badge, and count signups'}.</p>
           ${p.kind === 'place' && !p.hasWebsite ? '<p class="muted">Claiming places without a website is coming soon.</p>' : '<div class="row"><button class="btn" type="button" id="claim">Claim this listing</button></div>'}</div>` : ''}
-        ${place ? `<div class="box" id="findus"><h3>Find us on Heatgrid</h3><p class="muted">Own or work at ${esc(p.name)}? Put this link or QR code on your door, menu or receipts. People who arrive through it count toward your rank, within the same limits as everyone else.</p>
+        ${place ? `<div class="box" id="findus"><h3>Find us on Comuna</h3><p class="muted">Own or work at ${esc(p.name)}? Put this link or QR code on your door, menu or receipts. People who arrive through it count toward your rank, within the same limits as everyone else.</p>
           <div class="row"><button class="btn" type="button" id="getfind">Get the link and QR code</button></div></div>` : ''}
         <p class="muted">${place ? '' : esc(p.category)}${p.forSale ? ' · Listed for sale, open to offers' : ''}${p.isDemo ? ' · Demo listing' : ''}</p>
       </div>
@@ -208,10 +208,10 @@ async function viewProfile(slug) {
   const gf = $('#getfind');
   if (gf) gf.onclick = async () => {
     const f = await api(`/api/findus/${slug}`, { method: 'POST', body: {} });
-    $('#findus').innerHTML = `<h3>Find us on Heatgrid</h3>
+    $('#findus').innerHTML = `<h3>Find us on Comuna</h3>
       <div class="row"><input type="text" readonly value="${esc(f.url)}" aria-label="Find-us link"><button class="btn" type="button" data-copy="${esc(f.url)}">Copy link</button></div>
-      <p><img class="qr" src="${esc(f.qr)}" alt="QR code for ${esc(p.name)} on Heatgrid" width="180" height="180"></p>
-      <div class="row"><a class="btn ghost" href="${esc(f.qr)}" download="${esc(slug)}-heatgrid-qr.svg">Download QR code</a></div>
+      <p><img class="qr" src="${esc(f.qr)}" alt="QR code for ${esc(p.name)} on Comuna" width="180" height="180"></p>
+      <div class="row"><a class="btn ghost" href="${esc(f.qr)}" download="${esc(slug)}-comuna-qr.svg">Download QR code</a></div>
       <p class="muted">Each new visitor through this link counts once. No single link or QR code can supply more than 40% of a listing's points.</p>`;
     bindCopy($('#findus'));
   };
@@ -259,12 +259,12 @@ function shareBox(p, s) {
 }
 
 function makerBox(p, s) {
-  const badge = `<a href="${location.origin}/p/${p.slug}"><img src="${location.origin}/badge/${p.slug}.svg" alt="${esc(p.name)} on Heatgrid"></a>`;
+  const badge = `<a href="${location.origin}/p/${p.slug}"><img src="${location.origin}/badge/${p.slug}.svg" alt="${esc(p.name)} on Comuna"></a>`;
   const hook = `curl -X POST ${location.origin}/api/hook/${p.slug} \\\n  -H "X-Heatgrid-Secret: ${p.webhookSecret}" \\\n  -H "content-type: application/json" \\\n  -d '{"id":"<your user id>"}'`;
   return `${shareBox(p, s)}
     <div class="box"><h3>Live rank badge</h3><p><img src="/badge/${esc(p.slug)}.svg" alt="badge preview"></p>
       <textarea readonly aria-label="Badge code">${esc(badge)}</textarea><div class="row"><button class="btn" type="button" data-copy="${esc(badge)}">Copy badge code</button></div></div>
-    <div class="box"><h3>Count confirmed signups</h3><p class="muted">Call this from your backend when someone who came from Heatgrid signs up or buys. Each one adds 8 points.</p>
+    <div class="box"><h3>Count confirmed signups</h3><p class="muted">Call this from your backend when someone who came from Comuna signs up or buys. Each one adds 8 points.</p>
       <pre>${esc(hook)}</pre><div class="row"><button class="btn" type="button" data-copy="${esc(hook)}">Copy</button></div></div>
     <form class="box" id="edit"><h3>Edit listing</h3>
       <label for="e-name">Name</label><input type="text" id="e-name" name="name" value="${esc(p.name)}">
@@ -282,7 +282,7 @@ function bindCopy(root) {
 
 async function viewMe() {
   if (!ME.user) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Sign in to see your projects</h2>${CFG.signIn ? '<button class="btn" id="si2" type="button">Sign in with GitHub</button>' : ''}</div>`; const s = $('#si2'); if (s) s.onclick = () => signIn('/me'); return; }
-  document.title = 'My projects · Heatgrid';
+  document.title = 'My projects · Comuna';
   app.innerHTML = `<section class="hero"><h1>My projects</h1><p>Share each project's link to grow its tile. Open a project to get its badge and signup webhook.</p></section>
     ${ME.projects.length ? `<div class="lane" style="flex-wrap:wrap">${ME.projects.map((p) => tile(p, 2)).join('')}</div>` : '<div class="empty"><h2>No projects yet</h2><button class="btn em" type="button" data-add>List your site free</button></div>'}`;
   app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
@@ -355,7 +355,7 @@ async function viewAdmin() {
 
 
 function viewAbout() {
-  document.title = 'How the Genuine Popularity Index works · Heatgrid';
+  document.title = 'How the Genuine Popularity Index works · Comuna';
   app.innerHTML = `<article class="prose"><h1>How the Genuine Popularity Index works</h1>
     <p>Every project gets a score each hour: <strong>GPI = 100 × log10(1 + genuine points)</strong>. Rank decides tile size, and size is never for sale.</p>
     <h2>What earns points</h2>

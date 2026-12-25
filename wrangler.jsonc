@@ -15,7 +15,7 @@
   "triggers": { "crons": ["7 * * * *"] },
   "observability": { "enabled": true },
   "vars": {
-    "BRAND_NAME": "Heatgrid",
+    "BRAND_NAME": "Comuna",
     // Set once a real domain is chosen; niches then live at <niche>.<ROOT_DOMAIN>.
     "ROOT_DOMAIN": "",
     // Comma-separated GitHub logins that can open /admin.

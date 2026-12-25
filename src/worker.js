@@ -690,20 +690,20 @@ async function cityData(env, city, topN = 5) {
 const allCities = async (env, topN) => (await Promise.all(Object.keys(CITIES).map((c) => cityData(env, c, topN)))).filter((c) => c.cats.length);
 
 async function homePage(ctx) {
-  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const brand = ctx.env.BRAND_NAME || 'Comuna';
   const cities = await allCities(ctx.env, 3);
   return withSsr(ctx, { title: `${brand}: where locals actually go`, description: 'Local businesses ranked by what real people do, not by reviews or ads.', head: homeHead({ origin: ctx.url.origin, brand, cities }), body: homeHtml({ cities, brand }) });
 }
 
 async function cityPage(ctx, city) {
-  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const brand = ctx.env.BRAND_NAME || 'Comuna';
   const d = await cityData(ctx.env, city, 5);
   const c = CITIES[city];
   return withSsr(ctx, { title: `${c.name}, ${c.state}: where locals actually go · ${brand}`, description: `${c.name} businesses ranked by genuine local engagement.`, head: cityHead({ ...d, origin: ctx.url.origin }), body: cityHtml({ ...d, brand }) });
 }
 
 async function categoryPage(ctx, city, cat) {
-  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const brand = ctx.env.BRAND_NAME || 'Comuna';
   const n = await nicheOf(ctx.env, nicheSlug(city, cat));
   if (!n) return withSsr(ctx, { title: `Not found · ${brand}`, head: '', body: '<h1>Not found</h1>', status: 404 });
   const items = (await ctx.env.DB.prepare("SELECT * FROM projects WHERE status = 'live' AND niche = ? ORDER BY (rank IS NULL), rank, name LIMIT 300").bind(n.slug).all()).results
@@ -728,7 +728,7 @@ async function withSsr(ctx, { title, description, head, body, status = 200 }) {
 
 async function listPage(ctx, nicheSlug) {
   const db = ctx.env.DB;
-  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const brand = ctx.env.BRAND_NAME || 'Comuna';
   let n = null;
   if (nicheSlug) {
     n = await db.prepare('SELECT * FROM niches WHERE slug = ?').bind(nicheSlug).first();
@@ -818,7 +818,7 @@ async function go(ctx, slug) {
   if (!seen) await addEvent(ctx, p, 'click', { source: ctx.url.searchParams.get('via') || refererSource(ctx.req, ctx.url) });
   if (p.kind === 'place' && p.host.startsWith('place-')) return new Response(null, { status: 302, headers: { location: mapsUrl(p), 'cache-control': 'no-store' } });
   const dest = new URL(p.url);
-  dest.searchParams.set('ref', 'heatgrid');
+  dest.searchParams.set('ref', 'comuna');
   return new Response(null, { status: 302, headers: { location: dest.toString(), 'cache-control': 'no-store' } });
 }
 
@@ -826,7 +826,7 @@ async function go(ctx, slug) {
 async function badge(ctx, slug) {
   const p = await projectBySlug(ctx.env, slug);
   const label = !p ? 'not listed' : now() - p.created_at < FRESH_MS ? 'new today' : `#${p.rank ?? '–'} · GPI ${p.gpi}`;
-  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const brand = ctx.env.BRAND_NAME || 'Comuna';
   const w1 = 8 + brand.length * 7.2, w2 = 12 + label.length * 6.8;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w1 + w2}" height="22" role="img" aria-label="${esc(brand)}: ${esc(label)}">
 <rect width="${w1}" height="22" fill="#00a86b"/><rect x="${w1}" width="${w2}" height="22" fill="#04140d"/>
@@ -840,7 +840,7 @@ async function profilePage(ctx, slug) {
   const p = await projectBySlug(ctx.env, slug);
   const page = await ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url)));
   if (!p) return new Response(page.body, { status: 404, headers: page.headers });
-  const brand = ctx.env.BRAND_NAME || 'Heatgrid';
+  const brand = ctx.env.BRAND_NAME || 'Comuna';
   const n0 = await nicheOf(ctx.env, p.niche);
   const title = n0?.city ? `${p.name}, ${CITIES[n0.city]?.name || ''} · ${CATS[n0.category]?.name || ''} · ${brand}` : `${p.name} on ${brand}`;
   const desc = p.kind === 'place' ? `${p.name}: ${[placeAddress(p), p.phone, hoursText(p.hours)].filter(Boolean).join(' · ')}` : p.tagline || `Discover ${p.name} on ${brand}.`;
@@ -1001,6 +1001,11 @@ export async function rebuild(env) {
 export default {
   async fetch(req, env, ectx) {
     const url = new URL(req.url);
+    // Once a custom domain is live, send the old workers.dev address there (GitHub sign-in only knows one).
+    if (env.CANONICAL_HOST && url.hostname !== env.CANONICAL_HOST && url.hostname.endsWith('.workers.dev')) {
+      url.hostname = env.CANONICAL_HOST;
+      return Response.redirect(url.toString(), 301);
+    }
     const path = url.pathname;
     const first = path.split('/')[1] || '';
     const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'api', 'auth', 'go', 'p', 'badge', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
@@ -1017,8 +1022,8 @@ export default {
       let m;
       if (path === '/') res = await listPage(ctx, ctx.niche);
       else if (path === '/methodology' && !LOCAL) res = Response.redirect(`${url.origin}/about`, 301);
-      else if (path === '/methodology') res = await withSsr(ctx, { title: `How the ranking works · ${env.BRAND_NAME || 'Heatgrid'}`, description: 'How Heatgrid ranks local businesses from genuine engagement.', head: `<link rel="canonical" href="${url.origin}/methodology">`, body: methodologyHtml(env.BRAND_NAME || 'Heatgrid') });
-      else if (path === '/about') res = await withSsr(ctx, { title: `How the Genuine Popularity Index works · ${env.BRAND_NAME || 'Heatgrid'}`, head: `<link rel="canonical" href="${url.origin}/about">`, body: '<article class="ssr prose"><h1>How the Genuine Popularity Index works</h1><p>Every project gets a score each hour from real people visiting, sharing, saving and coming back. Rank decides tile size, and size is never for sale.</p></article>' });
+      else if (path === '/methodology') res = await withSsr(ctx, { title: `How the ranking works · ${env.BRAND_NAME || 'Comuna'}`, description: 'How Comuna ranks local businesses from genuine engagement.', head: `<link rel="canonical" href="${url.origin}/methodology">`, body: methodologyHtml(env.BRAND_NAME || 'Comuna') });
+      else if (path === '/about') res = await withSsr(ctx, { title: `How the Genuine Popularity Index works · ${env.BRAND_NAME || 'Comuna'}`, head: `<link rel="canonical" href="${url.origin}/about">`, body: '<article class="ssr prose"><h1>How the Genuine Popularity Index works</h1><p>Every project gets a score each hour from real people visiting, sharing, saving and coming back. Rank decides tile size, and size is never for sale.</p></article>' });
       else if ((m = path.match(/^\/([a-z0-9-]+)\/?$/)) && LOCAL && CITIES[m[1]]) res = await cityPage(ctx, m[1]);
       else if ((m = path.match(/^\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/)) && CITIES[m[1]] && CATS[m[2]]) res = await categoryPage(ctx, m[1], m[2]);
       else if ((m = path.match(/^\/([a-z0-9-]+)\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/)) && CITIES[m[1]] && CATS[m[2]]) {
@@ -1036,7 +1041,7 @@ export default {
         res = new Response(sitemap(url.origin, urls), { headers: { 'content-type': 'application/xml' } });
       } else if (path === '/llms.txt') {
         const apps = (await env.DB.prepare("SELECT slug, name, tagline, category FROM projects WHERE status = 'live' AND kind != 'place' AND niche IS NULL ORDER BY (rank IS NULL), rank, name LIMIT 50").all()).results;
-        res = new Response(llmsTxt(url.origin, env.BRAND_NAME || 'Heatgrid', LOCAL ? await allCities(env, 3) : [], apps), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
+        res = new Response(llmsTxt(url.origin, env.BRAND_NAME || 'Comuna', LOCAL ? await allCities(env, 3) : [], apps), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
       }
       else if (path === '/api/config') res = await apiConfig(ctx);
       else if (path === '/api/grid') res = await apiGrid(ctx);
