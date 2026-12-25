@@ -28,6 +28,25 @@ Runs entirely on Cloudflare's free tier: one Worker (API + static assets), a D1 
 
 Genuineness = account trust × human check × independence from the maker. Decay halves every 7 days. Caps: 8 points per person per project, 40% per source, and spikes from new accounts are held for review. Rank percentiles set tile size (hero 1%, large 4%, medium 10%, wide 20%, pixel the rest); new listings spend 72 hours in the launch lane.
 
+### Spam check
+
+Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The Worker stops asking the AI after 100 checks a day, which keeps it inside Cloudflare's free allowance.
+
+Listing without sign-in turns on once the real Turnstile keys are set, because the test keys let bots through.
+
+### Limits
+
+| What | Limit |
+| --- | --- |
+| New sites, per person | 5 a day |
+| New sites, everyone together | 100 a day |
+| AI checks | 100 a day |
+| Submissions, per address | 5 a minute |
+| Votes, shares and other actions, per address | 40 a minute |
+| Page and data loads, per address | 200 a minute |
+
+Shared page data is kept in memory for a minute to save database reads. On the Workers Free plan Cloudflare stops at its daily limits and never bills. On Workers Paid, also set a spending limit under Billing > Spend limits.
+
 ## Local development
 
 ```
