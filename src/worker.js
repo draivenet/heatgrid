@@ -8,7 +8,7 @@ import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePl
 import qrcode from 'qrcode-generator';
 
 const COLORS = ['#00a86b', '#e8336d', '#1d5c4a', '#3a3a3a', '#008f5b', '#c2185b', '#0f3d2e', '#2e7d5b'];
-const CATEGORIES = ['Productivity', 'Dev tools', 'Design', 'Writing', 'Finance', 'Health', 'Fun', 'Restaurant', 'Other'];
+const CATEGORIES = ['Productivity', 'Dev tools', 'Design', 'Writing', 'Finance', 'Health', 'Fun', 'Other'];
 const SYSTEM_USER = 0;
 // The local pilot (city/category pages) is switched off; its code and archived data stay.
 const LOCAL = false;
