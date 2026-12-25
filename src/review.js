@@ -2,9 +2,9 @@
 // Only a clear "ok" publishes. Anything else (doubt, errors, no allowance left) waits.
 
 export const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
-// Workers AI gives 10,000 free neurons a day. One check is at most ~2,200 tokens in and 120 out,
-// about 85 neurons, so 100 checks stay inside the free allowance on any Cloudflare plan.
-export const DAILY_CHECKS = 100;
+// The whole Cloudflare account shares 10,000 free neurons a day, and Warmer (gotwarmer.com) needs most of them.
+// One check is at most ~2,200 tokens in and 120 out, about 85 neurons, so 25 checks use at most ~2,100.
+export const DAILY_CHECKS = 25;
 
 const VERDICTS = ['ok', 'spam', 'unsure'];
 export const CATEGORIES = ['Productivity', 'Dev tools', 'Design', 'Writing', 'Finance', 'Health', 'Fun', 'Other'];

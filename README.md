@@ -30,7 +30,7 @@ Genuineness = account trust × human check × independence from the maker. Decay
 
 ### Spam check
 
-Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 100 checks a day, which keeps it inside Cloudflare's free allowance.
+Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 25 checks a day, about a fifth of the free allowance this Cloudflare account shares with its other projects. Sites beyond that wait for approval.
 
 Listing without sign-in turns on once the real Turnstile keys are set, because the test keys let bots through.
 
@@ -40,7 +40,7 @@ Listing without sign-in turns on once the real Turnstile keys are set, because t
 | --- | --- |
 | New sites, per person | 5 a day |
 | New sites, everyone together | 100 a day |
-| AI checks | 100 a day |
+| AI checks | 25 a day |
 | Submissions, per address | 5 a minute |
 | Votes, shares and other actions, per address | 40 a minute |
 | Page and data loads, per address | 200 a minute |
