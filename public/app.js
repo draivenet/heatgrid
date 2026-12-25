@@ -42,9 +42,10 @@ const signIn = (next = location.pathname) => { location.href = (CFG.devLogin && 
 // ---------- nav ----------
 function renderNav() {
   const u = ME.user;
-  $('#nav').innerHTML = `<a class="btn" href="/methodology">How it works</a>
+  $('#nav').innerHTML = `<button class="btn" id="add" type="button">List your site</button>
     ${u ? `<a class="btn ghost" href="/me" data-nav>${u.avatar ? `<img src="${esc(u.avatar)}" alt="">&nbsp;` : ''}My projects</a>${u.isAdmin ? '<a class="btn ghost" href="/admin" data-nav>Admin</a>' : ''}<a class="btn ghost" href="/auth/logout">Sign out</a>`
       : CFG.signIn ? '<button class="btn ghost" id="signin" type="button">Sign in with GitHub</button>' : ''}`;
+  $('#add').onclick = openSubmit;
   const si = $('#signin');
   if (si) si.onclick = () => signIn();
 }
@@ -76,7 +77,7 @@ async function viewGrid(niche) {
       <p>${nicheInfo ? esc(nicheInfo.description || '') : 'List your app for free with just its address. The more real people visit, share, save and come back to it, the more of the grid it owns.'}</p></section>
     <div class="filters">${cats.map((c) => `<button class="chip" type="button" data-c="${esc(c)}" aria-pressed="${c === filter.cat}">${esc(c)}</button>`).join('')}
       <input id="q" type="search" placeholder="Search projects" aria-label="Search projects" value="${esc(filter.q)}"></div>
-    ${CFG.niches.length ? `<div class="row">${niche ? '<a class="chip" href="/" data-nav>All niches</a>' : ''}${CFG.niches.filter((n) => n.slug !== niche).map((n) => `<a class="chip" href="/n/${esc(n.slug)}" data-nav>${esc(n.name)}</a>`).join('')}</div>` : ''}
+    ${CFG.niches.some((n) => n.kind !== 'places') ? `<div class="row">${niche ? '<a class="chip" href="/" data-nav>All niches</a>' : ''}${CFG.niches.filter((n) => n.slug !== niche && n.kind !== 'places').map((n) => `<a class="chip" href="/n/${esc(n.slug)}" data-nav>${esc(n.name)}</a>`).join('')}</div>` : ''}
     <h2 class="sec">New today <small>Fresh launches get a wide tile for 72 hours before ranking starts</small></h2>
     <div class="lane">${data.fresh.map((p) => tile(p, 2)).join('') || '<p class="muted">No launches in the last 72 hours. <button class="btn em" type="button" data-add>List yours</button></p>'}</div>
     <h2 class="sec">The grid <small>${data.grid.length} projects ranked by Genuine Popularity Index</small></h2>
@@ -353,6 +354,20 @@ async function viewAdmin() {
 }
 
 
+function viewAbout() {
+  document.title = 'How the Genuine Popularity Index works · Heatgrid';
+  app.innerHTML = `<article class="prose"><h1>How the Genuine Popularity Index works</h1>
+    <p>Every project gets a score each hour: <strong>GPI = 100 × log10(1 + genuine points)</strong>. Rank decides tile size, and size is never for sale.</p>
+    <h2>What earns points</h2>
+    <table><tr><th>Action</th><th>Points</th></tr><tr><td>Click through to the maker's site</td><td>1</td></tr><tr><td>New visitor through the maker's share link</td><td>2</td></tr>
+    <tr><td>New visitor through a link someone else shared</td><td>3</td></tr><tr><td>Upvote</td><td>3</td></tr><tr><td>Return visit on another day</td><td>3</td></tr><tr><td>Save</td><td>4</td></tr><tr><td>Confirmed signup or purchase</td><td>8</td></tr></table>
+    <h2>What makes points count</h2>
+    <p>Each action is multiplied by how genuine the person looks: how long their account has existed and how widely they engage, whether they passed a human check, and whether they are independent of the maker. The maker's own visits count zero. Groups of new accounts voting together from the same network share one vote.</p>
+    <h2>Limits</h2>
+    <p>One person adds at most 8 points to a project. No single source can supply more than 40% of a project's points. Sudden spikes from new accounts are held for review. Every point halves after 7 days and is gone after 30, so the grid shows what is popular now.</p>
+    <h2>Tile sizes</h2><p>Top 1% get a hero tile, the next 4% large, the next 10% medium, the next 20% wide, and everyone else a pixel. New listings spend their first 72 hours in the launch lane.</p></article>`;
+}
+
 // ---------- submit ----------
 function openSubmit() {
   const dlg = $('#submit');
@@ -409,7 +424,8 @@ async function route() {
     const seg = p.split('/').filter(Boolean);
     const isCity = seg[0] && CFG.cities[seg[0]];
     // Server-rendered pages: keep the server's content; reload when reached in-app.
-    if (p === '/' && !CFG.hostNiche || p === '/methodology' || p === '/about' || (isCity && seg.length === 1)) { if (!initial) location.reload(); return; }
+    if (p === '/methodology' || (isCity && seg.length === 1)) { if (!initial) location.reload(); return; }
+    if (p === '/about') { viewAbout(); return; }
     if (isCity && seg.length === 3) await viewProfile(seg[2]);
     else if (isCity && seg.length === 2) await viewCategory(seg[0], seg[1]);
     else if ((m = p.match(/^\/p\/([a-z0-9-]+)/))) await viewProfile(m[1]);

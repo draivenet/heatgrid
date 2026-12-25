@@ -98,12 +98,17 @@ function activityTable(p) {
 <p class="muted">Counts as of ${esc(isoDate(p.scored_at || Date.now()))}, updated hourly. Raw counts before weighting; search engine and preview bots are excluded. See <a href="/methodology">how points are weighted</a>.</p>`;
 }
 
-const faq = (brand, noun, cityName) => [
+const faqApps = (brand) => [
+  ['How is this grid ranked?', `${brand} ranks every app by its Genuine Popularity Index: real people visiting, sharing, saving and coming back over the last 30 days, weighted by how genuine each person looks. Tile size follows rank, and placement cannot be bought.`],
+  ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days.'],
+  ['How do I list my app?', `Paste its website address. Listing is free. Some apps were added by ${brand} from public information and are marked as not yet claimed; their makers can claim them.`],
+];
+const faq = (brand, noun, cityName) => (noun === 'AI-built apps' ? faqApps(brand) : [
   [`How are these ${noun} ranked?`, `${brand} ranks each place by its Genuine Popularity Index: what real people did in the last 30 days, such as calling, asking for directions, opening the menu, sharing, saving and coming back. Each action is weighted by how genuine the person looks, and placement cannot be bought.`],
   ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days, so the list shows what is popular now.'],
   ['Where does the information come from?', `Names, addresses, hours and other facts come from OpenStreetMap and other public sources, linked on each page. ${brand} does not publish reviews or star ratings.`],
   [`Can a business in ${cityName || 'the city'} pay to rank higher?`, 'No. Owners can claim their listing and share it, and people who arrive through those links count like any other visitor, within the same limits.'],
-];
+]);
 
 export function listHtml({ title, intro, items, brand, updatedAt, noun, cityName, cityPath, cat }) {
   const asOf = updatedAt || Date.now();
@@ -119,7 +124,7 @@ ${leads.length ? `<h2>Leaders right now</h2><ul>${leads.map((l) => `<li>${esc(l.
 <h2>The list</h2>
 <ol class="placelist">${items.map((p) => `<li><h3><a href="${esc(p.path)}">${esc(p.name)}</a>${p.neighborhood ? ` <small>${esc(p.neighborhood)}</small>` : ''}</h3>
 <p>${esc(p.kind === 'place' ? placeSummary(p, { cat, cityName }) : p.tagline || '')}</p>
-<p class="muted">${esc(rankReason(p, { total, noun: noun || 'entries', asOf }))}</p></li>`).join('')}</ol>
+<p class="muted">${esc(p.kind === 'place' ? rankReason(p, { total, noun: noun || 'entries', asOf }) : p.gpi > 0 ? `Ranked #${p.rank} of ${total} with a Genuine Popularity Index of ${p.gpi}.` : 'No genuine engagement recorded yet; listed alphabetically after ranked entries.')}</p></li>`).join('')}</ol>
 <h2>Frequently asked questions</h2>
 ${faq(brand, noun || 'entries', cityName).map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}
 ${items.some((p) => p.osm) ? `<p class="muted">${OSM_NOTE}</p>` : ''}
@@ -135,7 +140,8 @@ export function listHead({ title, items, origin, path, brand, noun, cityName, ca
     url: origin + path,
     numberOfItems: items.length,
     itemListOrder: 'https://schema.org/ItemListOrderDescending',
-    itemListElement: items.map((p, i) => ({ '@type': 'ListItem', position: i + 1, item: placeLd(p, origin + p.path, cat) })),
+    itemListElement: items.map((p, i) => ({ '@type': 'ListItem', position: i + 1, item: p.kind === 'place' ? placeLd(p, origin + p.path, cat)
+      : { '@type': 'SoftwareApplication', '@id': origin + p.path, name: p.name, description: p.tagline || undefined, url: p.url, operatingSystem: 'Web', applicationCategory: p.category === 'Dev tools' ? 'DeveloperApplication' : 'WebApplication' } })),
   }) + ld({
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
@@ -236,92 +242,29 @@ Sitemap: ${origin}/sitemap.xml
 `;
 }
 
-export function llmsTxt(origin, brand, cities) {
-  return `# ${brand}
+export function llmsTxt(origin, brand, cities, apps = []) {
+  const local = cities.length ? `
+## Local rankings (pilot)
 
-> ${brand} ranks local businesses by genuine engagement: real people calling, asking for directions, opening menus, sharing, saving and coming back over the last 30 days. Recalculated hourly. No reviews, no star ratings, no paid placement.
-
-Every business has a stable page at ${origin}/<city>/<category>/<place> with its address, phone, opening hours, facts from public sources, current rank and schema.org data. Listings marked "not yet claimed" were added from OpenStreetMap and other public data.
-
-${cities.map((ci) => `## ${CITIES[ci.city].name}, ${CITIES[ci.city].state}
+${cities.map((ci) => `### ${CITIES[ci.city].name}, ${CITIES[ci.city].state}
 
 - [${CITIES[ci.city].name} overview](${origin}/${ci.city})
-${ci.cats.map((k) => `- [${CATS[k.cat].title(CITIES[ci.city].name)}](${origin}/${ci.city}/${k.cat}): ${k.count} ${CATS[k.cat].noun}${k.top.length ? `. Top now: ${k.top.slice(0, 3).map((p) => p.name).join(', ')}` : ''}`).join('\n')}`).join('\n\n')}
+${ci.cats.map((k) => `- [${CATS[k.cat].title(CITIES[ci.city].name)}](${origin}/${ci.city}/${k.cat}): ${k.count} ${CATS[k.cat].noun}`).join('\n')}`).join('\n\n')}
 
-## Methodology
-
-- [How the ranking works](${origin}/methodology): points per action (calls and directions count most), weighting by how genuine each person looks, a cap of 8 points per person and 40% per source, a 7-day half-life.
-
-## Data
+- [How local ranking works](${origin}/methodology)
 
 Place data © OpenStreetMap contributors, available under the Open Database License (https://www.openstreetmap.org/copyright).
-`;
-}
+` : '';
+  return `# ${brand}
 
-// ---------- plain-text numbers and explanations, built only from recorded data and sourced facts ----------
-const NOUNS = {
-  call: ['call', 'calls'], directions: ['direction request', 'direction requests'], website: ['website or map tap', 'website or map taps'],
-  menu: ['menu view', 'menu views'], open: ['first-time visitor', 'first-time visitors'], return: ['return visit', 'return visits'],
-  share: ["visitor from the business's own link", "visitors from the business's own link"], reshare: ['visitor from a shared link', 'visitors from shared links'],
-  upvote: ['upvote', 'upvotes'], save: ['save', 'saves'],
-};
-export const ACTIVITY_ORDER = ['call', 'directions', 'menu', 'website', 'save', 'upvote', 'return', 'open', 'share', 'reshare'];
-const plural = (n, k) => `${n} ${NOUNS[k][n === 1 ? 0 : 1]}`;
-const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
-export const monthYear = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+> ${brand} is the free front page for AI-built and vibe-coded apps. Every app holds a tile on the grid, and real engagement (people visiting, sharing, saving and coming back over the last 30 days) decides how big it is. Recalculated hourly. Placement is never sold.
 
-export function activityOf(p) {
-  let b = {};
-  try { b = typeof p.breakdown === 'string' ? JSON.parse(p.breakdown || '{}') : (p.breakdown || {}); } catch {}
-  const counts = { ...(b.counts || {}) };
-  // Early listings had one "visit" button that opened the website or Google Maps.
-  if (counts.click) { counts.website = (counts.website || 0) + counts.click; delete counts.click; }
-  return { counts, visitors: b.visitors || 0, people: b.people || 0 };
-}
+Each app has a stable page at ${origin}/p/<slug> with its description, rank and schema.org data. Apps marked "not yet claimed" were added from public information and can be claimed by their makers.
 
-export function countsText(counts, max = 4) {
-  const parts = ACTIVITY_ORDER.filter((k) => counts[k] > 0).slice(0, max).map((k) => plural(counts[k], k));
-  return andList(parts);
-}
+## The AI-app grid
 
-// Why a place sits where it does, from its own recorded numbers.
-export function rankReason(p, { total, noun, asOf }) {
-  const a = activityOf(p);
-  const what = countsText(a.counts);
-  if (!p.gpi || !what) return `No activity recorded in the 30 days to ${isoDate(asOf || Date.now())}, so it has not earned a rank yet. Unranked places are listed alphabetically.`;
-  return `Ranked #${p.rank} of ${total} ${noun} with a Genuine Popularity Index of ${p.gpi}: ${what} in the 30 days to ${isoDate(asOf || Date.now())}${a.people ? `, from ${a.people} ${a.people === 1 ? 'person' : 'different people'}` : ''}.`;
-}
-
-// A factual description: only fields we hold, each traceable to OpenStreetMap or a listed source.
-export function placeSummary(p, { cat, cityName }) {
-  const single = (CATS[cat]?.single || 'business').toLowerCase();
-  const article = /^[aeiou]/.test(single) ? 'an' : 'a';
-  const where = [p.address ? `at ${p.address}` : '', p.neighborhood ? `in the ${p.neighborhood} area` : ''].filter(Boolean).join(' ');
-  const out = [`${p.name} is ${article} ${single}${where ? ` ${where}` : ''}${cityName ? ` in ${cityName}` : ''}.`];
-  const facts = arr(p.facts).filter((f) => !/^Located at/.test(f));
-  out.push(...facts);
-  const h = hoursText(p.hours);
-  if (h) out.push(`Opening hours listed on OpenStreetMap: ${h}.`);
-  if (p.phone) out.push(`Phone: ${p.phone}.`);
-  return out.join(' ');
-}
-
-// Category leaders per action, only where someone actually did something.
-export function leaders(items, { noun, cityName, asOf }) {
-  const out = [];
-  for (const k of ['directions', 'call', 'menu', 'save', 'return']) {
-    let best = null, n = 0, tie = false;
-    for (const p of items) {
-      const c = activityOf(p).counts[k] || 0;
-      if (c > n) { best = p; n = c; tie = false; } else if (c === n && c > 0) tie = true;
-    }
-    if (best && n > 0 && !tie) out.push({ key: k, p: best, n, text: `Most ${NOUNS[k][1]} among ${noun} in ${cityName}, 30 days to ${isoDate(asOf || Date.now())} (${n})` });
-  }
-  return out;
-}
-
-export function totalsText(items) {
-  const sum = {};
-  for (const p of items) for (const [k, v] of Object.entries(activityOf(p).counts)) sum[k] = (sum[k] || 0) + v;
-  return countsText(sum, 6);
+- [Main grid](${origin}/)
+- [How the Genuine Popularity Index works](${origin}/about)
+${apps.map((p) => `- [${p.name}](${origin}/p/${p.slug}): ${p.tagline || p.category}`).join('\n')}
+${local}`;
 }
