@@ -41,6 +41,13 @@ test('site text reaches the model only as JSON data, cut to size', async () => {
   assert.ok(JSON.parse(user.content).page_text.length <= 3000);
 });
 
+test('keeps the category only when it is on the list', async () => {
+  const get = async (category) => (await reviewSite({ DB: db(), AI: ai({ verdict: 'ok', reason: 'x', category }) }, site, T)).category;
+  assert.equal(await get('Design'), 'Design');
+  assert.equal(await get('Best apps'), null);
+  assert.equal(await get(undefined), null);
+});
+
 test('parses JSON given as an object or as text', () => {
   assert.equal(parseVerdict({ response: { verdict: 'ok', reason: 'a' } }).verdict, 'ok');
   assert.equal(parseVerdict({ response: 'Here: {"verdict":"spam","reason":"b"}' }).verdict, 'spam');

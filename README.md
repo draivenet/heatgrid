@@ -30,7 +30,7 @@ Genuineness = account trust × human check × independence from the maker. Decay
 
 ### Spam check
 
-Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The Worker stops asking the AI after 100 checks a day, which keeps it inside Cloudflare's free allowance.
+Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 100 checks a day, which keeps it inside Cloudflare's free allowance.
 
 Listing without sign-in turns on once the real Turnstile keys are set, because the test keys let bots through.
 

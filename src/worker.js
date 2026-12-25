@@ -4,12 +4,11 @@ import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
   cityHtml, cityHead, homeHtml, homeHead, methodologyHtml, rankReason, placeSummary, leaders, activityOf,
 } from './seo.js';
-import { reviewSite } from './review.js';
+import { reviewSite, CATEGORIES } from './review.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
 import qrcode from 'qrcode-generator';
 
 const COLORS = ['#00a86b', '#e8336d', '#1d5c4a', '#3a3a3a', '#008f5b', '#c2185b', '#0f3d2e', '#2e7d5b'];
-const CATEGORIES = ['Productivity', 'Dev tools', 'Design', 'Writing', 'Finance', 'Health', 'Fun', 'Other'];
 const SYSTEM_USER = 0;
 // The local pilot (city/category pages) is switched off; its code and archived data stay.
 const LOCAL = false;
@@ -432,9 +431,9 @@ async function apiSubmit(ctx, waitUntil) {
   }
   const name = (meta.name || host.split('.')[0]).slice(0, 60);
   const review = await reviewSite(ctx.env, siteForReview(host, meta));
+  const category = review.category || guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`);
   let slug = slugify(name);
   if (await ctx.env.DB.prepare('SELECT 1 FROM projects WHERE slug = ?').bind(slug).first()) slug = `${slug}-${rand(2)}`;
-  const category = guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`);
   const niche = body.niche && /^[a-z0-9-]{2,30}$/.test(body.niche)
     ? (await ctx.env.DB.prepare('SELECT slug FROM niches WHERE slug = ?').bind(body.niche).first())?.slug ?? null
     : ctx.niche;
@@ -521,6 +520,11 @@ async function apiAdmin(ctx, path, waitUntil) {
     return json({ ok: true });
   }
   if (path === '/api/admin/project' && ctx.req.method === 'POST') {
+    // Forgets a site that never went live, so it can be submitted again.
+    if (b.status === 'removed') {
+      const r = await db.prepare("DELETE FROM projects WHERE slug = ? AND status IN ('pending', 'rejected') AND scored_at IS NULL").bind(b.slug).run();
+      return r.meta.changes ? json({ ok: true }) : err(409, 'Only sites that never went live can be removed');
+    }
     const status = ['hidden', 'rejected'].includes(b.status) ? b.status : 'live';
     // A site that waited for approval still gets its full 72 hours in the launch lane.
     await db.prepare("UPDATE projects SET created_at = CASE WHEN status = 'pending' AND ?1 = 'live' THEN ?2 ELSE created_at END, status = ?1 WHERE slug = ?3")
