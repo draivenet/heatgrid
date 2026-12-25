@@ -268,3 +268,71 @@ Each app has a stable page at ${origin}/p/<slug> with its description, rank and 
 ${apps.map((p) => `- [${p.name}](${origin}/p/${p.slug}): ${p.tagline || p.category}`).join('\n')}
 ${local}`;
 }
+
+// ---------- plain-text numbers and explanations, built only from recorded data and sourced facts ----------
+const NOUNS = {
+  call: ['call', 'calls'], directions: ['direction request', 'direction requests'], website: ['website or map tap', 'website or map taps'],
+  menu: ['menu view', 'menu views'], open: ['first-time visitor', 'first-time visitors'], return: ['return visit', 'return visits'],
+  share: ["visitor from the business's own link", "visitors from the business's own link"], reshare: ['visitor from a shared link', 'visitors from shared links'],
+  upvote: ['upvote', 'upvotes'], save: ['save', 'saves'],
+};
+export const ACTIVITY_ORDER = ['call', 'directions', 'menu', 'website', 'save', 'upvote', 'return', 'open', 'share', 'reshare'];
+const plural = (n, k) => `${n} ${NOUNS[k][n === 1 ? 0 : 1]}`;
+const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+export const monthYear = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export function activityOf(p) {
+  let b = {};
+  try { b = typeof p.breakdown === 'string' ? JSON.parse(p.breakdown || '{}') : (p.breakdown || {}); } catch {}
+  const counts = { ...(b.counts || {}) };
+  // Early listings had one "visit" button that opened the website or Google Maps.
+  if (counts.click) { counts.website = (counts.website || 0) + counts.click; delete counts.click; }
+  return { counts, visitors: b.visitors || 0, people: b.people || 0 };
+}
+
+export function countsText(counts, max = 4) {
+  const parts = ACTIVITY_ORDER.filter((k) => counts[k] > 0).slice(0, max).map((k) => plural(counts[k], k));
+  return andList(parts);
+}
+
+// Why a place sits where it does, from its own recorded numbers.
+export function rankReason(p, { total, noun, asOf }) {
+  const a = activityOf(p);
+  const what = countsText(a.counts);
+  if (!p.gpi || !what) return `No activity recorded in the 30 days to ${isoDate(asOf || Date.now())}, so it has not earned a rank yet. Unranked places are listed alphabetically.`;
+  return `Ranked #${p.rank} of ${total} ${noun} with a Genuine Popularity Index of ${p.gpi}: ${what} in the 30 days to ${isoDate(asOf || Date.now())}${a.people ? `, from ${a.people} ${a.people === 1 ? 'person' : 'different people'}` : ''}.`;
+}
+
+// A factual description: only fields we hold, each traceable to OpenStreetMap or a listed source.
+export function placeSummary(p, { cat, cityName }) {
+  const single = (CATS[cat]?.single || 'business').toLowerCase();
+  const article = /^[aeiou]/.test(single) ? 'an' : 'a';
+  const where = [p.address ? `at ${p.address}` : '', p.neighborhood ? `in the ${p.neighborhood} area` : ''].filter(Boolean).join(' ');
+  const out = [`${p.name} is ${article} ${single}${where ? ` ${where}` : ''}${cityName ? ` in ${cityName}` : ''}.`];
+  const facts = arr(p.facts).filter((f) => !/^Located at/.test(f));
+  out.push(...facts);
+  const h = hoursText(p.hours);
+  if (h) out.push(`Opening hours listed on OpenStreetMap: ${h}.`);
+  if (p.phone) out.push(`Phone: ${p.phone}.`);
+  return out.join(' ');
+}
+
+// Category leaders per action, only where someone actually did something.
+export function leaders(items, { noun, cityName, asOf }) {
+  const out = [];
+  for (const k of ['directions', 'call', 'menu', 'save', 'return']) {
+    let best = null, n = 0, tie = false;
+    for (const p of items) {
+      const c = activityOf(p).counts[k] || 0;
+      if (c > n) { best = p; n = c; tie = false; } else if (c === n && c > 0) tie = true;
+    }
+    if (best && n > 0 && !tie) out.push({ key: k, p: best, n, text: `Most ${NOUNS[k][1]} among ${noun} in ${cityName}, 30 days to ${isoDate(asOf || Date.now())} (${n})` });
+  }
+  return out;
+}
+
+export function totalsText(items) {
+  const sum = {};
+  for (const p of items) for (const [k, v] of Object.entries(activityOf(p).counts)) sum[k] = (sum[k] || 0) + v;
+  return countsText(sum, 6);
+}
