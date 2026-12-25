@@ -12,6 +12,14 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "heatgrid", "database_id": "f4ec77b0-3114-4583-9488-3f50e9e91e3d", "migrations_dir": "migrations" }
   ],
+  // Checks new listings for spam (src/review.js). Stays inside the free daily allowance.
+  "ai": { "binding": "AI" },
+  // Per address, per minute, in each Cloudflare location (approximate).
+  "ratelimits": [
+    { "name": "LIMIT_READS", "namespace_id": "7301", "simple": { "limit": 200, "period": 60 } },
+    { "name": "LIMIT_WRITES", "namespace_id": "7302", "simple": { "limit": 40, "period": 60 } },
+    { "name": "LIMIT_SUBMITS", "namespace_id": "7303", "simple": { "limit": 5, "period": 60 } }
+  ],
   "routes": [
     { "pattern": "comuna.si", "custom_domain": true },
     { "pattern": "www.comuna.si", "custom_domain": true }

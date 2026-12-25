@@ -43,7 +43,7 @@ const signIn = (next = location.pathname) => { location.href = (CFG.devLogin && 
 function renderNav() {
   const u = ME.user;
   $('#nav').innerHTML = `<button class="btn" id="add" type="button">List your site</button>
-    ${u ? `<a class="btn ghost" href="/me" data-nav>${u.avatar ? `<img src="${esc(u.avatar)}" alt="">&nbsp;` : ''}My projects</a>${u.isAdmin ? '<a class="btn ghost" href="/admin" data-nav>Admin</a>' : ''}<a class="btn ghost" href="/auth/logout">Sign out</a>`
+    ${u ? `<a class="btn ghost" href="/me" data-nav>${u.avatar ? `<img src="${esc(u.avatar)}" alt="">&nbsp;` : ''}My projects</a>${u.isAdmin ? `<a class="btn ghost" href="/admin" data-nav>Admin${ME.waiting ? ` (${ME.waiting})` : ''}</a>` : ''}<a class="btn ghost" href="/auth/logout">Sign out</a>`
       : CFG.signIn ? '<button class="btn ghost" id="signin" type="button">Sign in with GitHub</button>' : ''}`;
   $('#add').onclick = openSubmit;
   const si = $('#signin');
@@ -169,7 +169,7 @@ async function viewProfile(slug) {
           ${p.facts.length ? `<ul>${p.facts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           ${p.osm ? `<p class="muted">Data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). <a href="https://www.openstreetmap.org/${esc(p.osm)}" target="_blank" rel="noopener">Fix it on OpenStreetMap</a>.</p>` : ''}</div>` : ''}
         ${p.sources.length ? `<p class="muted">Sources: ${p.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="nofollow noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`).join(', ')}</p>` : ''}
-        ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">We added this listing from public information. Claim it free to manage it${p.kind === 'place' ? ' and keep its details right' : ', get your share link and badge, and count signups'}.</p>
+        ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">${p.submitted ? 'Someone submitted this site.' : 'We added this listing from public information.'} Claim it free to manage it${p.kind === 'place' ? ' and keep its details right' : ', get your share link and badge, and count signups'}.</p>
           ${p.kind === 'place' && !p.hasWebsite ? '<p class="muted">Claiming places without a website is coming soon.</p>' : '<div class="row"><button class="btn" type="button" id="claim">Claim this listing</button></div>'}</div>` : ''}
         ${place ? `<div class="box" id="findus"><h3>Find us on Comuna</h3><p class="muted">Own or work at ${esc(p.name)}? Put this link or QR code on your door, menu or receipts. People who arrive through it count toward your rank, within the same limits as everyone else.</p>
           <div class="row"><button class="btn" type="button" id="getfind">Get the link and QR code</button></div></div>` : ''}
@@ -226,6 +226,7 @@ async function viewProfile(slug) {
     if (!ME.user) return signIn(location.pathname);
     try {
       const c = await api(`/api/claim/${slug}`, { method: 'POST', body: {} });
+      if (c.claimed) { toast('It is yours now.'); ME = await api('/api/me'); renderNav(); return viewProfile(slug); }
       $('#claimbox').innerHTML = `<h3>Claim ${esc(p.name)}</h3><p>Add this tag inside the &lt;head&gt; of ${esc(c.url)}, publish, then press Verify.</p>
         <pre>${esc(c.tag)}</pre><div class="row"><button class="btn ghost" type="button" data-copy="${esc(c.tag)}">Copy tag</button><button class="btn" type="button" id="verify">Verify</button></div><p class="muted" id="cmsg"></p>`;
       bindCopy($('#claimbox'));
@@ -284,7 +285,7 @@ async function viewMe() {
   if (!ME.user) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Sign in to see your projects</h2>${CFG.signIn ? '<button class="btn" id="si2" type="button">Sign in with GitHub</button>' : ''}</div>`; const s = $('#si2'); if (s) s.onclick = () => signIn('/me'); return; }
   document.title = 'My projects · Comuna';
   app.innerHTML = `<section class="hero"><h1>My projects</h1><p>Share each project's link to grow its tile. Open a project to get its badge and signup webhook.</p></section>
-    ${ME.projects.length ? `<div class="lane" style="flex-wrap:wrap">${ME.projects.map((p) => tile(p, 2)).join('')}</div>` : '<div class="empty"><h2>No projects yet</h2><button class="btn em" type="button" data-add>List your site free</button></div>'}`;
+    ${ME.projects.length ? `<div class="lane" style="flex-wrap:wrap">${ME.projects.map((p) => (p.status === 'live' ? tile(p, 2) : `<div class="box"><h3>${esc(p.name)}</h3><p class="muted">${p.status === 'pending' ? 'Waiting for a quick look before it goes live.' : 'Not on the grid.'}</p></div>`)).join('')}</div>` : '<div class="empty"><h2>No projects yet</h2><button class="btn em" type="button" data-add>List your site free</button></div>'}`;
   app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
 }
 
@@ -292,6 +293,11 @@ async function viewAdmin() {
   if (!ME.user?.isAdmin) { app.innerHTML = '<p>Admins only.</p>'; return; }
   const d = await api('/api/admin/overview');
   app.innerHTML = `<section class="hero"><h1>Admin</h1></section>
+    <h2 class="sec">Waiting for approval <small>${d.pending.length}</small></h2>
+    ${d.pending.map((p) => `<div class="box"><h3>${esc(p.name)}</h3>
+      <p><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(p.host)}</a></p>
+      ${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}<p class="muted">Why it's waiting: ${esc(p.reason || 'not checked')}</p>
+      <div class="row"><button class="btn em" type="button" data-p="${esc(p.slug)}" data-s="live">Approve</button><button class="btn ghost" type="button" data-p="${esc(p.slug)}" data-s="rejected">Reject</button></div></div>`).join('') || '<p class="muted">Nothing is waiting.</p>'}
     <h2 class="sec">Held after a spike</h2>
     ${d.held.length ? `<table><tr><th>Project</th><th>Type</th><th>Count</th><th></th></tr>${d.held.map((h) => `<tr><td><a href="/p/${esc(h.slug)}" data-nav>${esc(h.name)}</a></td><td>${esc(h.type)}</td><td>${h.n}</td><td><button class="btn" data-h="${esc(h.slug)}" data-a="approve">Count them</button> <button class="btn ghost" data-h="${esc(h.slug)}" data-a="reject">Reject</button></td></tr>`).join('')}</table>` : '<p class="muted">Nothing on hold.</p>'}
     <h2 class="sec">Latest listings</h2>
@@ -318,7 +324,7 @@ async function viewAdmin() {
       <label for="n-kind">Kind</label><select id="n-kind" name="kind"><option value="apps">Apps and websites</option><option value="places">Local places</option></select>
       <div class="row"><button class="btn" type="submit">Add niche</button><button class="btn ghost" type="button" id="rescore">Rescore now</button></div></form>`;
   app.querySelectorAll('[data-h]').forEach((b) => b.onclick = async () => { await api('/api/admin/held', { method: 'POST', body: { slug: b.dataset.h, action: b.dataset.a } }); viewAdmin(); });
-  app.querySelectorAll('[data-p]').forEach((b) => b.onclick = async () => { await api('/api/admin/project', { method: 'POST', body: { slug: b.dataset.p, status: b.dataset.s } }); viewAdmin(); });
+  app.querySelectorAll('[data-p]').forEach((b) => b.onclick = async () => { await api('/api/admin/project', { method: 'POST', body: { slug: b.dataset.p, status: b.dataset.s } }); ME = await api('/api/me'); renderNav(); viewAdmin(); });
   $('#niche').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/admin/niche', { method: 'POST', body: Object.fromEntries(f) }); CFG = await api('/api/config'); toast('Niche added'); };
   $('#imps').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); const o = $('#impsout'); o.hidden = false; o.textContent = 'Importing…';
     try { const r = await api('/api/admin/import-sites', { method: 'POST', body: { urls: f.get('urls'), niche: f.get('niche') || null } }); o.textContent = JSON.stringify(r.results, null, 2); } catch (er) { o.textContent = er.message; } };
@@ -372,14 +378,14 @@ function viewAbout() {
 function openSubmit() {
   const dlg = $('#submit');
   $('#url').value = '';
-  $('#subnote').textContent = "That's all we need. We read your page's title, description and icon, and you're live in the launch lane right away.";
+  $('#subnote').textContent = "That's all we need. We read your page and check it automatically. Most sites go live right away.";
   dlg.showModal();
   $('#url').focus();
 }
 $('#subf').onsubmit = async (e) => {
   e.preventDefault();
   const url = $('#url').value.trim();
-  if (!ME.user) {
+  if (!ME.user && !CFG.openSubmit) {
     if (!CFG.signIn) return toast('Sign-in is not set up yet');
     sessionStorage.setItem('hg_pending_url', url);
     return signIn('/?submit=1');
@@ -387,10 +393,11 @@ $('#subf').onsubmit = async (e) => {
   if (!(await ensureHuman())) return;
   const go = $('#go');
   go.disabled = true;
-  $('#subnote').textContent = 'Reading your site…';
+  $('#subnote').textContent = 'Reading and checking your site…';
   try {
     const r = await api('/api/submit', { method: 'POST', body: { url, niche: location.pathname.startsWith('/n/') ? location.pathname.split('/')[2] : undefined } });
     $('#submit').close();
+    if (r.pending) { ME = await api('/api/me'); renderNav(); return toast(`Thanks! ${r.name} needs a quick look from us before it goes live.`); }
     ME = await api('/api/me');
     renderNav();
     navigate(`/p/${r.slug}`);

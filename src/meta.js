@@ -68,9 +68,11 @@ export async function readSiteMeta(url) {
   if (!res.ok) return { ok: false, error: `That site answered with an error (${res.status}).` };
   if (!(res.headers.get('content-type') || '').includes('html')) return { ok: false, error: "That address doesn't serve a web page." };
 
-  const m = { title: '', ogTitle: '', siteName: '', description: '', ogDescription: '', image: '', icons: [], keywords: '', claim: '' };
-  let inTitle = false;
+  const m = { title: '', ogTitle: '', siteName: '', description: '', ogDescription: '', image: '', icons: [], keywords: '', claim: '', text: '' };
+  let inTitle = false, hidden = 0;
   const rw = new HTMLRewriter()
+    .on('script, style, template, svg', { element(e) { if (e.selfClosing) return; hidden++; try { e.onEndTag(() => { hidden--; }); } catch { hidden--; } } })
+    .on('body', { text(t) { if (!hidden && m.text.length < 6000) m.text += t.text + (t.lastInTextNode ? ' ' : ''); } })
     .on('title', {
       element(e) { inTitle = true; e.onEndTag(() => { inTitle = false; }); },
       text(t) { if (inTitle && m.title.length < 200) m.title += t.text; },
@@ -119,5 +121,6 @@ export async function readSiteMeta(url) {
     icon: (icon && abs(icon.href)) || abs('/favicon.ico'),
     keywords: clean(m.keywords),
     claim: clean(m.claim),
+    text: clean(m.text).slice(0, 4000),
   };
 }

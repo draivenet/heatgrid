@@ -4,6 +4,7 @@ import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
   cityHtml, cityHead, homeHtml, homeHead, methodologyHtml, rankReason, placeSummary, leaders, activityOf,
 } from './seo.js';
+import { reviewSite } from './review.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
 import qrcode from 'qrcode-generator';
 
@@ -14,6 +15,8 @@ const SYSTEM_USER = 0;
 const LOCAL = false;
 const mapsUrl = (p) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${p.name} ${placeAddress(p)}`)}`;
 const jarr = (s) => { try { const v = JSON.parse(s || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+// New sites accepted per day across everyone. Each one costs a page fetch, an AI check and a rescore.
+const DAILY_SUBMISSIONS = 100;
 const FRESH_MS = 72 * 3600000;
 // Cloudflare's public test keys: always pass. Replace with real keys via secrets/vars.
 const TS_TEST_SITE = '1x00000000000000000000AA';
@@ -105,6 +108,27 @@ function finish(ctx, res) {
   return r;
 }
 
+// Keeps the answers every visitor shares in memory for a minute, so a busy page costs few database reads.
+const memory = new Map();
+async function memo(key, load) {
+  const hit = memory.get(key);
+  if (hit && hit.until > now()) return hit.value;
+  const value = await load();
+  if (memory.size > 200) memory.clear();
+  memory.set(key, { value, until: now() + 60000 });
+  return value;
+}
+const liveCount = (env, niche) => memo(`count|${niche || ''}`, async () => (await (niche
+  ? env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live' AND niche = ?").bind(niche)
+  : env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live'")).first()).n);
+
+// Per-address limits, checked before any database work. The numbers are in wrangler.jsonc.
+async function tooMany(req, env, path) {
+  const limiter = req.method === 'GET' || req.method === 'HEAD' ? env.LIMIT_READS : path === '/api/submit' ? env.LIMIT_SUBMITS : env.LIMIT_WRITES;
+  if (!limiter) return false;
+  return !(await limiter.limit({ key: req.headers.get('cf-connecting-ip') || 'unknown' })).success;
+}
+
 async function readBody(req) {
   try { return await req.json(); } catch { return {}; }
 }
@@ -125,6 +149,10 @@ async function markMaker(ctx) {
 }
 
 const BOT_UA = /bot|crawl|spider|slurp|preview|fetch|monitor|headless|lighthouse|facebookexternalhit|embedly|curl|wget|python|go-http/i;
+// Sites people submitted get 72 hours in the launch lane; preloaded ones don't.
+const isFresh = (p, t = now()) => (p.claimed !== 0 || !!p.submitted) && t - p.created_at < FRESH_MS;
+// Without real Turnstile keys the human check always passes, so listing then still needs sign-in.
+const openSubmit = (env) => !!(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET) || env.DEV_LOGIN === '1';
 const isBot = (req) => BOT_UA.test(req.headers.get('user-agent') || '');
 
 async function addEvent(ctx, p, type, extra = {}) {
@@ -146,12 +174,13 @@ function refererSource(req, url) {
 // ---------- API handlers ----------
 async function apiConfig(ctx) {
   const { env } = ctx;
-  const niches = (await env.DB.prepare('SELECT slug, name, description, kind, intro, city, category FROM niches ORDER BY name').all()).results;
+  const niches = await memo('niches', async () => (await env.DB.prepare('SELECT slug, name, description, kind, intro, city, category FROM niches ORDER BY name').all()).results);
   return json({
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || TS_TEST_SITE,
     signInGithub: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
     signIn: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET) || env.DEV_LOGIN === '1',
     devLogin: env.DEV_LOGIN === '1',
+    openSubmit: openSubmit(env),
     categories: CATEGORIES,
     tiers: TIERS,
     labels: LABELS,
@@ -167,12 +196,16 @@ async function apiConfig(ctx) {
 
 async function apiGrid(ctx) {
   const niche = ctx.url.searchParams.get('niche') || ctx.niche || '_all';
-  let row = await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first();
-  if (!row) {
+  const read = async () => (await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first())?.json;
+  const snapshot = await memo(`grid|${niche}`, async () => {
+    const found = await read();
+    if (found) return found;
+    // Only a real grid is worth a rescore; made-up names must not trigger one.
+    if (niche !== '_all' && !(await nicheOf(ctx.env, niche))) return null;
     await rebuild(ctx.env);
-    row = await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first();
-  }
-  return new Response(row ? row.json : JSON.stringify({ niche, grid: [], fresh: [], updatedAt: now() }), {
+    return read();
+  });
+  return new Response(snapshot || JSON.stringify({ niche, grid: [], fresh: [], updatedAt: now() }), {
     headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60' },
   });
 }
@@ -181,9 +214,9 @@ function publicProject(p) {
   return {
     slug: p.slug, url: p.url, host: p.host, name: p.name, tagline: p.tagline, description: p.description,
     icon: p.icon, image: p.image, category: p.category, niche: p.niche, forSale: !!p.for_sale, color: p.color,
-    gpi: p.gpi, rank: p.rank, tier: p.tier, createdAt: p.created_at, fresh: p.claimed !== 0 && now() - p.created_at < FRESH_MS,
+    gpi: p.gpi, rank: p.rank, tier: p.tier, createdAt: p.created_at, fresh: isFresh(p),
     isDemo: !!p.is_demo, breakdown: p.breakdown ? JSON.parse(p.breakdown) : null, scoredAt: p.scored_at,
-    kind: p.kind || 'site', claimed: p.claimed !== 0, address: p.address, locality: p.locality, region: p.region,
+    kind: p.kind || 'site', claimed: p.claimed !== 0, submitted: !!p.submitted, address: p.address, locality: p.locality, region: p.region,
     postalCode: p.postal_code, country: p.country, phone: p.phone, facts: jarr(p.facts), sources: jarr(p.sources),
     fullAddress: p.kind === 'place' ? placeAddress(p) : null, mapsUrl: p.kind === 'place' ? mapsUrl(p) : null,
     hasWebsite: hasWebsite(p), lat: p.lat, lon: p.lon, osm: p.osm, hours: p.hours, hoursText: hoursText(p.hours),
@@ -213,10 +246,7 @@ async function apiProject(ctx, slug) {
   if (!p) return err(404, 'Project not found');
   const out = publicProject(p);
   const n = await nicheOf(ctx.env, p.niche);
-  const total = n
-    ? await ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live' AND niche = ?").bind(n.slug).first()
-    : await ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live'").first();
-  out.totalProjects = total.n;
+  out.totalProjects = await liveCount(ctx.env, n?.slug);
   out.path = pathOf(p, n);
   out.nicheName = n?.name || null;
   if (p.kind === 'place') {
@@ -278,7 +308,7 @@ async function apiArrive(ctx, slug) {
 async function apiShare(ctx, slug) {
   const p = await projectBySlug(ctx.env, slug);
   if (!p) return err(404, 'Project not found');
-  const isMaker = !!ctx.user && ctx.user.id === p.maker_id;
+  const isMaker = (!!ctx.user && ctx.user.id === p.maker_id) || p.submit_visitor === ctx.visitorId;
   const owner = ctx.user
     ? await ctx.env.DB.prepare('SELECT code FROM share_codes WHERE project_id = ? AND user_id = ?').bind(p.id, ctx.user.id).first()
     : await ctx.env.DB.prepare('SELECT code FROM share_codes WHERE project_id = ? AND visitor_id = ? AND user_id IS NULL').bind(p.id, ctx.visitorId).first();
@@ -368,20 +398,38 @@ async function apiHuman(ctx) {
 }
 
 async function apiSubmit(ctx, waitUntil) {
-  if (!ctx.user) return err(401, 'Sign in with GitHub to submit');
+  if (!ctx.user && !openSubmit(ctx.env)) return err(401, 'Sign in with GitHub to submit');
   if (!ctx.human) return err(403, 'Please complete the human check first');
   const body = await readBody(ctx.req);
   const url = normalizeUrl(body.url);
   if (!url) return err(400, "That doesn't look like a public website address");
-  const host = new URL(url).hostname.replace(/^www\./, '');
-  const exists = await ctx.env.DB.prepare('SELECT slug FROM projects WHERE host = ?').bind(host).first();
-  if (exists) return json({ error: 'This site is already listed', slug: exists.slug }, 409);
-  const recent = await ctx.env.DB.prepare('SELECT COUNT(*) n FROM projects WHERE maker_id = ? AND created_at > ?').bind(ctx.user.id, now() - DAY).first();
+  let host = new URL(url).hostname.replace(/^www\./, '');
+  const listed = async () => {
+    const x = await ctx.env.DB.prepare('SELECT slug, status FROM projects WHERE host = ?').bind(host).first();
+    if (!x) return null;
+    if (x.status === 'live') return json({ error: 'This site is already listed', slug: x.slug }, 409);
+    return err(409, x.status === 'pending' ? 'This site is already waiting for a quick look' : "This site can't be listed");
+  };
+  const before = await listed();
+  if (before) return before;
+  const recent = await ctx.env.DB.prepare('SELECT COUNT(*) n FROM projects WHERE submitted = 1 AND created_at > ? AND (submit_ip = ? OR maker_id = ?)')
+    .bind(now() - DAY, ctx.ipHash, ctx.user?.id ?? -1).first();
   if (recent.n >= 5) return err(429, 'You can list up to 5 sites a day');
+  const today = await ctx.env.DB.prepare('SELECT COUNT(*) n FROM projects WHERE submitted = 1 AND created_at > ?').bind(now() - DAY).first();
+  if (today.n >= DAILY_SUBMISSIONS) return err(429, "We've reached today's limit for new sites. Please try again tomorrow.");
 
   const meta = await readSiteMeta(url);
   if (!meta.ok) return err(422, meta.error || "We couldn't read that site. Is it online?");
+  // A redirect can lead to another site: list and check the one people actually land on.
+  const landed = normalizeUrl(meta.url) || url;
+  const landedHost = new URL(landed).hostname.replace(/^www\./, '');
+  if (landedHost !== host) {
+    host = landedHost;
+    const after = await listed();
+    if (after) return after;
+  }
   const name = (meta.name || host.split('.')[0]).slice(0, 60);
+  const review = await reviewSite(ctx.env, { host, name: meta.name, description: `${meta.description} ${meta.keywords}`.trim(), text: meta.text });
   let slug = slugify(name);
   if (await ctx.env.DB.prepare('SELECT 1 FROM projects WHERE slug = ?').bind(slug).first()) slug = `${slug}-${rand(2)}`;
   const category = guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`);
@@ -389,11 +437,14 @@ async function apiSubmit(ctx, waitUntil) {
     ? (await ctx.env.DB.prepare('SELECT slug FROM niches WHERE slug = ?').bind(body.niche).first())?.slug ?? null
     : ctx.niche;
   await ctx.env.DB.prepare(
-    `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(slug, meta.url || url, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600),
-    meta.icon, meta.image, category, niche, ctx.user.id, rand(16), colorFor(host), now()).run();
+    `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at,
+       claimed, status, review_reason, submitted, submit_visitor, submit_ip)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+  ).bind(slug, landed, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600),
+    meta.icon, meta.image, category, niche, ctx.user?.id ?? SYSTEM_USER, rand(16), colorFor(host), now(),
+    ctx.user ? 1 : 0, review.ok ? 'live' : 'pending', review.reason, ctx.visitorId, ctx.ipHash).run();
   await markMaker(ctx);
+  if (!review.ok) return json({ ok: true, pending: true, name });
   waitUntil(rebuild(ctx.env));
   return json({ ok: true, slug, name, category });
 }
@@ -405,6 +456,11 @@ async function apiUpdateProject(ctx, slug) {
   const b = await readBody(ctx.req);
   const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 60) : p.name;
   const tagline = typeof b.tagline === 'string' ? b.tagline.trim().slice(0, 140) : p.tagline;
+  // New wording goes through the same check, so an approved listing can't be turned into an ad later.
+  if (!ctx.user.is_admin && (name !== p.name || tagline !== p.tagline)) {
+    const review = await reviewSite(ctx.env, { host: p.host, name, description: tagline || p.description, text: p.description });
+    if (!review.ok) return err(422, "We couldn't approve this wording automatically. Your listing stays as it was.");
+  }
   const category = CATEGORIES.includes(b.category) ? b.category : p.category;
   const forSale = typeof b.forSale === 'boolean' ? (b.forSale ? 1 : 0) : p.for_sale;
   await ctx.env.DB.prepare('UPDATE projects SET name = ?, tagline = ?, category = ?, for_sale = ? WHERE id = ?')
@@ -415,7 +471,9 @@ async function apiUpdateProject(ctx, slug) {
 async function apiMe(ctx) {
   if (!ctx.user) return json({ user: null });
   const projects = (await ctx.env.DB.prepare('SELECT * FROM projects WHERE maker_id = ? ORDER BY created_at DESC').bind(ctx.user.id).all()).results;
+  const waiting = ctx.user.is_admin ? (await ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'pending'").first()).n : 0;
   return json({
+    waiting,
     user: { login: ctx.user.login, name: ctx.user.name, avatar: ctx.user.avatar, isAdmin: !!ctx.user.is_admin },
     projects: projects.map((p) => ({ ...publicProject(p), webhookSecret: p.webhook_secret, status: p.status })),
   });
@@ -447,8 +505,9 @@ async function apiAdmin(ctx, path, waitUntil) {
       `SELECT p.slug, p.name, e.type, COUNT(*) n, MIN(e.created_at) since FROM events e JOIN projects p ON p.id = e.project_id
        WHERE e.held_until > ? AND e.status = 'ok' GROUP BY p.slug, e.type`
     ).bind(now()).all()).results;
+    const pending = (await db.prepare("SELECT slug, name, url, host, tagline, review_reason reason, created_at FROM projects WHERE status = 'pending' ORDER BY created_at LIMIT 100").all()).results;
     const latest = (await db.prepare('SELECT slug, name, host, status, gpi, created_at FROM projects ORDER BY created_at DESC LIMIT 50').all()).results;
-    return json({ held, latest });
+    return json({ held, latest, pending });
   }
   const b = await readBody(ctx.req);
   if (path === '/api/admin/held' && ctx.req.method === 'POST') {
@@ -460,7 +519,10 @@ async function apiAdmin(ctx, path, waitUntil) {
     return json({ ok: true });
   }
   if (path === '/api/admin/project' && ctx.req.method === 'POST') {
-    await db.prepare('UPDATE projects SET status = ? WHERE slug = ?').bind(b.status === 'hidden' ? 'hidden' : 'live', b.slug).run();
+    const status = ['hidden', 'rejected'].includes(b.status) ? b.status : 'live';
+    // A site that waited for approval still gets its full 72 hours in the launch lane.
+    await db.prepare("UPDATE projects SET created_at = CASE WHEN status = 'pending' AND ?1 = 'live' THEN ?2 ELSE created_at END, status = ?1 WHERE slug = ?3")
+      .bind(status, now(), b.slug).run();
     waitUntil(rebuild(ctx.env));
     return json({ ok: true });
   }
@@ -524,6 +586,12 @@ async function apiClaim(ctx, slug, verify) {
   if (!p) return err(404, 'Project not found');
   if (p.claimed) return err(409, 'This listing is already managed by its owner');
   if (p.kind === 'place' && p.host.startsWith('place-')) return err(400, 'Places without a website are claimed by contacting us for now');
+  // Submitted from this browser before signing in: same person, no tag needed.
+  if (p.submitted && p.submit_visitor === ctx.visitorId) {
+    await ctx.env.DB.prepare('UPDATE projects SET maker_id = ?, claimed = 1, claim_code = NULL WHERE id = ?').bind(ctx.user.id, p.id).run();
+    await markMaker(ctx);
+    return json({ ok: true, claimed: true });
+  }
   let code = p.claim_code;
   if (!code) {
     code = 'hg-' + rand(8);
@@ -734,9 +802,9 @@ async function listPage(ctx, nicheSlug) {
     n = await db.prepare('SELECT * FROM niches WHERE slug = ?').bind(nicheSlug).first();
     if (!n) return withSsr(ctx, { title: `Not found · ${brand}`, head: '', body: '<h1>Not found</h1>', status: 404 });
   }
-  const items = (await db.prepare(
+  const items = await memo(`list|${n?.slug || ''}`, async () => (await db.prepare(
     `SELECT * FROM projects WHERE status = 'live' ${n ? 'AND niche = ?' : "AND kind != 'place' AND niche IS NULL"} ORDER BY (rank IS NULL), rank, created_at DESC LIMIT 200`
-  ).bind(...(n ? [n.slug] : [])).all()).results.map((p) => ({ ...p, path: `/p/${p.slug}` }));
+  ).bind(...(n ? [n.slug] : [])).all()).results.map((p) => ({ ...p, path: `/p/${p.slug}` })));
   const title = n ? n.name : `${brand}: the free front page for AI-built apps`;
   const path = n ? `/n/${n.slug}` : '/';
   const opts = { title, intro: n ? (n.intro || n.description) : 'Every AI-built app listed here holds a tile; real engagement decides its size.', items, origin: ctx.url.origin, brand, path, updatedAt: items[0]?.scored_at, noun: n ? 'entries' : 'AI-built apps' };
@@ -846,8 +914,7 @@ async function profilePage(ctx, slug) {
   const desc = p.kind === 'place' ? `${p.name}: ${[placeAddress(p), p.phone, hoursText(p.hours)].filter(Boolean).join(' · ')}` : p.tagline || `Discover ${p.name} on ${brand}.`;
   const n = n0;
   const path = pathOf(p, n);
-  const total = (await (n ? ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live' AND niche = ?").bind(n.slug)
-    : ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live'")).first()).n;
+  const total = await liveCount(ctx.env, n?.slug);
   const x = p.kind === 'place' ? await placeExtras(ctx.env, p, n) : { leads: [] };
   const ssrBody = projectHtml(p, { brand, total, path, nicheName: n?.name, cityName: n?.city ? CITIES[n.city]?.name : null, cat: n?.category, noun: x.noun, leads: x.leads });
   const ssrHead = projectHead(p, { origin: ctx.url.origin, brand, path, cat: n?.category });
@@ -944,7 +1011,13 @@ export async function rebuild(env) {
   ).bind(t).all()).results.map((r) => [r.project_id, r.n]));
 
   for (const p of projects) {
-    const maker = makers.get(p.maker_id) || { userIds: new Set([p.maker_id]), visitorIds: new Set(), ipHashes: new Set() };
+    const known = makers.get(p.maker_id);
+    // Whoever submitted the site counts as its maker, signed in or not.
+    const maker = {
+      userIds: new Set([p.maker_id]),
+      visitorIds: new Set([...(known?.visitorIds || []), p.submit_visitor].filter(Boolean)),
+      ipHashes: new Set([...(known?.ipHashes || []), p.submit_ip].filter(Boolean)),
+    };
     const r = score(evByProject.get(p.id) || [], { now: t, actors, maker });
     p.gpi = r.gpi;
     p.breakdown = JSON.stringify({ S: Math.round(r.S * 10) / 10, bySignal: r.bySignal, counts: r.counts, discounted: r.discounted, held: held.get(p.id) || 0, people: r.people, visitors: visitors.get(p.id) || 0 });
@@ -953,9 +1026,8 @@ export async function rebuild(env) {
   // Fresh projects sit in the launch lane; the rest compete on the grid.
   // Preloaded (unclaimed) listings skip the launch lane. Entries with no genuine points yet
   // all start as equal pixels, after everyone who has earned some.
-  const isFresh = (p) => p.claimed !== 0 && t - p.created_at < FRESH_MS;
-  const ranked = projects.filter((p) => !isFresh(p));
-  const fresh = projects.filter(isFresh).sort((a, b) => b.created_at - a.created_at);
+  const ranked = projects.filter((p) => !isFresh(p, t));
+  const fresh = projects.filter((p) => isFresh(p, t)).sort((a, b) => b.created_at - a.created_at);
   rankAndTier(ranked);
   for (const p of fresh) { p.rank = null; p.tier = 2; }
   // A listing in a niche is ranked within it: "#3 of 40 pizza places in Daytona Beach".
@@ -994,6 +1066,7 @@ export async function rebuild(env) {
     db.prepare('DELETE FROM views WHERE day < ?').bind(dayOf(t) - WINDOW_DAYS - 1),
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(t),
   ]);
+  memory.clear();
   return { projects: projects.length, events: events.length, held: holds.length };
 }
 
@@ -1015,6 +1088,7 @@ export default {
       const origin = req.headers.get('origin');
       if (origin && origin !== url.origin) return err(403, 'Cross-site request refused');
     }
+    if (await tooMany(req, env, path)) return json({ error: 'Too many requests. Please wait a minute and try again.' }, 429, { 'retry-after': '60' });
     const ctx = await context(req, env);
     const waitUntil = (p) => ectx.waitUntil(p);
     let res;

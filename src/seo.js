@@ -73,7 +73,7 @@ ${p.phone ? `<dt>Phone</dt><dd>${esc(p.phone)}</dd>` : ''}
 ${hours ? `<dt>Opening hours</dt><dd>${esc(hours)}</dd>` : ''}
 ${place && hasWebsite(p) ? `<dt>Website</dt><dd><a href="${esc(p.url)}" rel="nofollow noopener">${esc(p.host)}</a></dd>` : ''}
 ${p.menu_url ? `<dt>Menu</dt><dd><a href="${esc(p.menu_url)}" rel="nofollow noopener">View menu</a></dd>` : ''}
-<dt>Listing status</dt><dd>${p.claimed ? 'Managed by its owner' : `Added by ${esc(brand)} from public data; not yet claimed by its owner`}</dd>
+<dt>Listing status</dt><dd>${p.claimed ? 'Managed by its owner' : p.submitted ? 'Submitted by a visitor; not yet claimed by its owner' : `Added by ${esc(brand)} from public data; not yet claimed by its owner`}</dd>
 </dl>
 ${facts.length ? `<h2>Key facts</h2><ul>${facts.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>` : ''}
 ${sources.length || p.osm ? `<h2>Sources</h2><ul>${sources.map((s) => `<li><a href="${esc(s)}" rel="nofollow noopener">${esc(s)}</a></li>`).join('')}${p.osm ? `<li><a href="https://www.openstreetmap.org/${esc(p.osm)}" rel="noopener">OpenStreetMap ${esc(p.osm)}</a></li>` : ''}</ul>` : ''}
