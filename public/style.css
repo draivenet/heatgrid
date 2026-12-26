@@ -140,6 +140,7 @@ dialog::backdrop{background:#04140dcc}
 #subnote.bad{color:#b3123f;font-weight:600}
 dialog h2{margin:0 0 10px;font-size:26px}
 .pad{padding:20px}
+.providers{display:grid;gap:10px;margin:16px 0}.providers .btn{gap:10px}#with-google{background:#fff;color:#1f1f1f;border-color:#747775}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--dark);color:#fff;padding:10px 16px;opacity:0;transition:opacity .3s;pointer-events:none;max-width:90vw;z-index:10}
 #toast.on{opacity:1}
 footer{background:var(--dark);color:#cfe;padding:18px 0;font-size:14px}

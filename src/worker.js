@@ -2,11 +2,12 @@ import { score, trend, pickGems, TREND_DAYS, assignTiers, isSpike, isNewAccount,
 import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
 import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
-  cityHtml, cityHead, homeHtml, homeHead, methodologyHtml, rankReason, placeSummary, leaders, activityOf,
+  cityHtml, cityHead, homeHtml, homeHead, methodologyHtml, privacyHtml, rankReason, placeSummary, leaders, activityOf,
 } from './seo.js';
 import { reviewSite, CATEGORIES } from './review.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
 import { picture, readParts } from './picture.js';
+import { safeNext, isAdminUser, googleAuthUrl, readGoogleToken } from './signin.js';
 import { badgePath, pickSymbol, symbolOptions } from '../public/look.js';
 import pictureParts from '../gen/picture.bin';
 import qrcode from 'qrcode-generator';
@@ -96,7 +97,7 @@ async function context(req, env) {
     ).bind(await sha256(c.hg_s), now()).first();
     if (row) {
       ctx.user = row;
-      if (env.ADMIN_LOGINS && env.ADMIN_LOGINS.split(',').map((s) => s.trim().toLowerCase()).includes(row.login.toLowerCase())) ctx.user.is_admin = 1;
+      if (isAdminUser(row, env)) ctx.user.is_admin = 1;
     }
   }
   ctx.niche = nicheFromHost(env, ctx.url.hostname);
@@ -171,14 +172,18 @@ function refererSource(req, url) {
   } catch { return 'direct'; }
 }
 
+const hasGithub = (env) => !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
+const hasGoogle = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+
 // ---------- API handlers ----------
 async function apiConfig(ctx) {
   const { env } = ctx;
   const niches = await memo('niches', async () => (await env.DB.prepare('SELECT slug, name, description, kind, intro, city, category FROM niches ORDER BY name').all()).results);
   return json({
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || TS_TEST_SITE,
-    signInGithub: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
-    signIn: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET) || env.DEV_LOGIN === '1',
+    signInGithub: hasGithub(env),
+    signInGoogle: hasGoogle(env),
+    signIn: hasGithub(env) || hasGoogle(env) || env.DEV_LOGIN === '1',
     devLogin: env.DEV_LOGIN === '1',
     categories: CATEGORIES,
     tiers: TIERS,
@@ -405,7 +410,7 @@ async function apiHuman(ctx) {
 const siteForReview = (host, meta) => ({ host, name: meta.name, description: `${meta.description} ${meta.keywords}`.trim(), text: meta.text });
 
 async function apiSubmit(ctx, waitUntil) {
-  if (!ctx.user) return err(401, 'Sign in with GitHub to submit');
+  if (!ctx.user) return err(401, 'Sign in to list an app');
   if (!ctx.human) return err(403, 'Please complete the human check first');
   const body = await readBody(ctx.req);
   const url = normalizeUrl(body.url);
@@ -611,7 +616,7 @@ async function apiAdmin(ctx, path, waitUntil) {
 
 // ---------- claiming a preloaded listing ----------
 async function apiClaim(ctx, slug, verify) {
-  if (!ctx.user) return err(401, 'Sign in with GitHub to claim a listing');
+  if (!ctx.user) return err(401, 'Sign in to claim a listing');
   const p = await projectBySlug(ctx.env, slug);
   if (!p) return err(404, 'Project not found');
   if (p.claimed) return err(409, 'This listing is already managed by its owner');
@@ -864,18 +869,20 @@ async function auth(ctx, path) {
         .bind(login, login, now() - ageDays * DAY, now() - Math.min(ageDays, 60) * DAY).first();
     }
     await startSession(ctx, u.id);
-    return back(url.searchParams.get('next') || '/');
+    return back(safeNext(url.searchParams.get('next'), url.origin));
   }
-  if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) return new Response('GitHub sign-in is not configured yet.', { status: 503 });
+  if (path.startsWith('/auth/google')) return googleAuth(ctx, path, back);
+  if (!hasGithub(env)) return new Response('GitHub sign-in is not configured yet.', { status: 503 });
   if (path === '/auth/github') {
     const state = rand(12);
     const next = url.searchParams.get('next') || '/';
-    ctx.setCookies.push(setCookie('hg_state', `${state}|${next.startsWith('/') ? next : '/'}`, 600));
+    ctx.setCookies.push(setCookie('hg_state', `${state}|${next}`, 600));
     const q = new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, redirect_uri: `${url.origin}/auth/callback`, state, scope: 'read:user' });
     return back(`https://github.com/login/oauth/authorize?${q}`);
   }
   if (path === '/auth/callback') {
-    const [state, next] = (cookies(ctx.req).hg_state || '').split('|');
+    const [state, ...rest] = (cookies(ctx.req).hg_state || '').split('|');
+    const next = safeNext(rest.join('|'), url.origin);
     if (!state || state !== url.searchParams.get('state')) return new Response('Sign-in expired, please try again.', { status: 400 });
     const tok = await fetch('https://github.com/login/oauth/access_token', {
       method: 'POST',
@@ -900,9 +907,47 @@ async function auth(ctx, path) {
     ).bind(gh.id, gh.login, gh.name || gh.login, gh.avatar_url || null, Date.parse(gh.created_at) || now(), now()).first();
     await startSession(ctx, u.id);
     ctx.setCookies.push(setCookie('hg_state', '', 0));
-    return back(next || '/');
+    return back(next);
   }
   return new Response('Not found', { status: 404 });
+}
+
+async function googleAuth(ctx, path, back) {
+  const { env, url } = ctx;
+  if (!hasGoogle(env)) return new Response('Google sign-in is not configured yet.', { status: 503 });
+  const redirectUri = `${url.origin}/auth/google/callback`;
+  if (path === '/auth/google') {
+    const state = rand(12);
+    const verifier = rand(32);
+    ctx.setCookies.push(setCookie('hg_google', `${state}|${verifier}|${url.searchParams.get('next') || '/'}`, 600));
+    return back(await googleAuthUrl({ clientId: env.GOOGLE_CLIENT_ID, redirectUri, state, verifier }));
+  }
+  if (path !== '/auth/google/callback') return new Response('Not found', { status: 404 });
+  const [state, verifier, ...rest] = (cookies(ctx.req).hg_google || '').split('|');
+  if (!state || state !== url.searchParams.get('state')) return new Response('Sign-in expired, please try again.', { status: 400 });
+  ctx.setCookies.push(setCookie('hg_google', '', 0));
+  const next = safeNext(rest.join('|'), url.origin);
+  // They pressed Cancel at Google: back to where they were, still signed out.
+  if (url.searchParams.get('error') === 'access_denied') return back(next);
+  const tok = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code', code: url.searchParams.get('code') || '', code_verifier: verifier,
+      client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri,
+    }),
+  }).then((r) => r.json()).catch((e) => ({ error: 'fetch_failed', error_description: String(e) }));
+  const g = tok.id_token ? readGoogleToken(tok.id_token, env.GOOGLE_CLIENT_ID) : null;
+  if (!g) {
+    console.error('google sign-in failed', tok.error || 'bad id token', tok.error_description);
+    return new Response('Google sign-in did not work. Please go back and try again.', { status: 400 });
+  }
+  // The colon keeps this login apart from every GitHub login, which can't contain one.
+  const u = await env.DB.prepare(
+    `INSERT INTO users (google_id, login, name, created_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(google_id) WHERE google_id IS NOT NULL DO UPDATE SET name = excluded.name RETURNING id`
+  ).bind(g.id, `google:${g.id}`, g.name, now()).first();
+  await startSession(ctx, u.id);
+  return back(next);
 }
 
 // ---------- outbound click ----------
@@ -1136,7 +1181,7 @@ export default {
     }
     const path = url.pathname;
     const first = path.split('/')[1] || '';
-    const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'api', 'auth', 'go', 'p', 'picture', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
+    const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'privacy', 'api', 'auth', 'go', 'p', 'picture', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
     if (!isApp) return env.ASSETS.fetch(req);
     // Same-origin check for state-changing requests (webhooks are the exception).
     if (req.method !== 'GET' && !path.startsWith('/api/hook/')) {
@@ -1154,6 +1199,7 @@ export default {
       if (path === '/') res = await listPage(ctx, ctx.niche);
       else if (path === '/methodology' && !LOCAL) res = Response.redirect(`${url.origin}/about`, 301);
       else if (path === '/methodology') res = await withSsr(ctx, { title: `How the ranking works · ${env.BRAND_NAME || 'Comuna'}`, description: 'How Comuna ranks local businesses from genuine engagement.', head: `<link rel="canonical" href="${url.origin}/methodology">`, body: methodologyHtml(env.BRAND_NAME || 'Comuna') });
+      else if (path === '/privacy') res = await withSsr(ctx, { title: `Privacy · ${env.BRAND_NAME || 'Comuna'}`, description: 'What Comuna stores about you, why, and for how long.', head: `<link rel="canonical" href="${url.origin}/privacy">`, body: privacyHtml(env.BRAND_NAME || 'Comuna', env.CONTACT_EMAIL) });
       else if (path === '/about') res = await withSsr(ctx, { title: `How the Genuine Popularity Index works · ${env.BRAND_NAME || 'Comuna'}`, head: `<link rel="canonical" href="${url.origin}/about">`, body: '<article class="ssr prose"><h1>How the Genuine Popularity Index works</h1><p>Every project gets a score each hour from real people visiting, sharing, saving and coming back. Rank decides tile size, and size is never for sale.</p></article>' });
       else if ((m = path.match(/^\/([a-z0-9-]+)\/?$/)) && LOCAL && CITIES[m[1]]) res = await cityPage(ctx, m[1]);
       else if ((m = path.match(/^\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/)) && CITIES[m[1]] && CATS[m[2]]) res = await categoryPage(ctx, m[1], m[2]);
@@ -1166,7 +1212,7 @@ export default {
         const ns = (await env.DB.prepare('SELECT * FROM niches').all()).results;
         const nb = new Map(ns.map((n) => [n.slug, n]));
         const ps = (await env.DB.prepare("SELECT slug, niche, scored_at, created_at FROM projects WHERE status = 'live'").all()).results;
-        const urls = [{ path: '/' }, { path: '/about' },
+        const urls = [{ path: '/' }, { path: '/about' }, { path: '/privacy' },
           ...(LOCAL ? [{ path: '/methodology' }, ...Object.keys(CITIES).map((c) => ({ path: `/${c}` })), ...ns.filter((n) => n.city).map((n) => ({ path: `/${n.city}/${n.category}` }))] : []),
           ...ps.map((p) => ({ path: pathOf(p, nb.get(p.niche)), lastmod: p.scored_at || p.created_at }))];
         res = new Response(sitemap(url.origin, urls), { headers: { 'content-type': 'application/xml' } });

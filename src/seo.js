@@ -205,6 +205,22 @@ const SIGNAL_ROWS = [
   ['upvote', 'Upvotes (signed in)'], ['save', 'Saves (signed in)'],
 ];
 
+export function privacyHtml(brand, contact) {
+  return `<article class="ssr prose"><h1>Privacy</h1>
+<p class="lead">${esc(brand)} keeps as little as it needs to run sign-in and an honest ranking. There are no ads, and we never sell your data.</p>
+<h2>When you sign in</h2>
+<ul><li><strong>Google:</strong> we receive your name, profile picture and Google account ID. We store the name and the ID. We don't ask for your email address, contacts or files.</li>
+<li><strong>GitHub:</strong> we store your public username, name, picture address, account ID and the date your account was created.</li></ul>
+<p>We use this only to sign you in, to connect you to the apps you list, save and vote for, and to tell real accounts from fake ones. We never see your password.</p>
+<h2>When you use the site</h2>
+<ul><li>We record opens, clicks, shares, votes and saves on each app, with a random visitor ID, a scrambled form of your internet address, your network provider's number and the site you came from. This stops people from inflating a ranking.</li>
+<li>We use only the cookies the site needs: the visitor ID, your sign-in, and a note that you passed the human check. Sign-in lasts 30 days.</li></ul>
+<h2>Who helps run it</h2>
+<p>Cloudflare hosts the site and its database and runs the human check. An AI model at Cloudflare reads the public page of each app that is submitted. Fonts load from Google Fonts. We don't pass your account details to anyone else.</p>
+<h2>Seeing or deleting your data</h2>
+<p>${contact ? `Write to <a href="mailto:${esc(contact)}">${esc(contact)}</a> and we will send you or delete what we hold about you.` : 'You can ask us to send you or delete what we hold about you.'} You can also remove ${esc(brand)} at any time in your <a href="https://myaccount.google.com/connections" rel="noopener">Google</a> or <a href="https://github.com/settings/applications" rel="noopener">GitHub</a> settings.</p></article>`;
+}
+
 export function methodologyHtml(brand) {
   return `<article class="ssr prose">
 <h1>How ${esc(brand)} ranks local businesses</h1>

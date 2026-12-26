@@ -7,7 +7,7 @@ Runs entirely on Cloudflare's free tier: one Worker (API + static assets), a D1 
 ## How it works
 
 - `public/` is the static front end (grid, project profiles, URL-only submission, maker tools, admin).
-- `src/worker.js` handles the API, GitHub sign-in, tracked outbound links (`/go/<slug>`), share links (`/p/<slug>?r=<code>`), share pictures (`/picture/<slug>.png`), the signup webhook (`/api/hook/<slug>`), and the hourly rescoring.
+- `src/worker.js` handles the API, Google and GitHub sign-in, tracked outbound links (`/go/<slug>`), share links (`/p/<slug>?r=<code>`), share pictures (`/picture/<slug>.png`), the signup webhook (`/api/hook/<slug>`), and the hourly rescoring.
 - `src/gpi.js` is the scoring algorithm, as pure functions with unit tests in `test/`.
 - `src/meta.js` reads a submitted site's name, description, icon and social image.
 - `scripts/build-images.js` runs before every deploy and makes the badges and the parts for the share pictures.
@@ -76,6 +76,8 @@ Cloudflare Workers Builds deploys every push to `main` with `npm run deploy` (ap
 Settings (Cloudflare dashboard → the Worker → Settings → Variables and secrets):
 
 - `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`: a GitHub OAuth app with callback `https://<your-worker-host>/auth/callback`.
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (both as type Secret): a Google OAuth web client with redirect URI `https://<your-worker-host>/auth/google/callback`. Until both are set, only GitHub is offered. Google accounts can't be admins and start at the lowest trust, because Google gives no account age.
+- `CONTACT_EMAIL`: shown on `/privacy`, which Google requires.
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET`: a Turnstile widget for the site's host. Until set, Cloudflare's always-pass test keys are used.
 - `ROOT_DOMAIN`: the real domain once chosen (enables niche subdomains).
 - `ADMIN_LOGINS`: GitHub logins that can open `/admin`.
