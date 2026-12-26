@@ -79,9 +79,12 @@ h2.sec small{font-weight:400;color:var(--mute);font-size:14px;letter-spacing:0}
 .grid .t2 .rank{left:auto;right:10px;top:8px;font-size:15px}
 .named .t1{padding-top:8px}
 @container (max-width:200px) or (max-height:100px){.named .t2 span{display:none}}
-.grid .t3,.grid .t4,.grid .t5{align-items:flex-start;justify-content:flex-end;text-align:left;padding:clamp(14px,1.8vw,26px)}
-.grid :is(.t3,.t4,.t5) b{display:block;padding:0;margin:0;white-space:normal;font-weight:800;line-height:1.05;letter-spacing:-.02em;font-size:clamp(17px,13cqmin,60px)}
-.grid :is(.t3,.t4,.t5) i{font-size:28cqmin;margin-bottom:auto}
+.grid .t3,.grid .t4,.grid .t5{align-items:flex-start;justify-content:flex-start;text-align:left;padding:clamp(14px,1.8vw,26px)}
+/* The rank and letters hang from the top and the name sits at the bottom, so a long name never moves them. fitNames() in app.js sizes the name. */
+.grid :is(.t3,.t4,.t5)>*{flex:none;max-width:100%}
+.grid :is(.t3,.t4,.t5) b{display:block;width:100%;padding:0;margin:auto 0 0;white-space:normal;text-wrap:balance;font-weight:800;line-height:1.05;letter-spacing:-.02em;font-size:clamp(17px,13cqmin,60px)}
+.grid :is(.t3,.t4,.t5) i{font-size:28cqmin}
+.grid .tile b.cut{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;text-wrap:wrap}
 .grid :is(.t3,.t4,.t5) .rank{position:static;font-size:clamp(14px,8cqmin,36px)}
 .grid .t5 i{font-size:38cqmin}.grid .t5 b{font-size:clamp(30px,17cqmin,92px)}
 .grid :is(.t4,.t5) span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:8px;font-size:clamp(15px,5.2cqmin,24px);line-height:1.25}
@@ -93,7 +96,7 @@ h2.sec small{font-weight:400;color:var(--mute);font-size:14px;letter-spacing:0}
 @container (max-height:60px){.grid.phone .t2 b{display:none}.grid.phone .t2 i{font-size:27px}}
 .grid.phone .t2 .rank{left:6px;right:auto;top:5px;font-size:13px}
 .grid.phone :is(.t3,.t4,.t5){padding:8px 10px}.grid.phone .t5 .rank{font-size:16px}
-.grid.phone .t5 i{font-size:34cqmin;margin:auto 0}.grid.phone .t5 b{font-size:32px}.grid.phone .t5 span{-webkit-line-clamp:2;font-size:13px;line-height:1.2;margin-top:4px}
+.grid.phone .t5 i{font-size:33cqmin}.grid.phone .t5 b{font-size:32px}.grid.phone .t5 span{-webkit-line-clamp:2;font-size:13px;line-height:1.2;margin-top:4px}
 @media(max-width:600px){
 .hero{text-align:left;padding-top:6px}.hero h1{font-size:min(12vw,56px);max-width:9.5em;text-wrap:wrap}.hero p{margin:0;font-size:clamp(12.5px,3.6vw,17px);letter-spacing:-.01em;font-weight:500}
 .search{display:flex;gap:8px;background:none;margin-top:14px}.search input{flex:1}#lucky{padding:0 14px}.search input{border:2px solid var(--line);min-height:52px}.search select{display:none}
