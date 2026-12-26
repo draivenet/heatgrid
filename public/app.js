@@ -415,8 +415,8 @@ async function viewProfile(slug) {
           ${act('directions', p.directionsUrl, 'Directions', p.phone ? 'btn' : 'btn em')}
           ${p.hasWebsite ? act('website', p.url, 'Website') : ''}
           ${p.menuUrl ? act('menu', p.menuUrl, 'Menu') : ''}</div>` : ''}
-        <div class="row">
-          ${place ? '' : `<a class="btn em" href="${goHref}" id="visit" rel="noopener">Visit ${esc(p.host)}</a>`}
+        <div class="row main">
+          ${place ? '' : `<a class="btn em" href="${goHref}" id="visit" rel="noopener" aria-label="Visit ${esc(p.host)}">Visit<span class="host">&nbsp;${esc(p.host)}</span></a>`}
           <button class="btn" type="button" id="up" aria-pressed="${!!p.upvoted}">${p.upvoted ? 'Upvoted' : 'Upvote'}</button>
           <button class="btn" type="button" id="sv" aria-pressed="${!!p.saved}">${p.saved ? 'Saved' : 'Save'}</button>
           <button class="btn ghost" type="button" id="sh">Share</button></div>
