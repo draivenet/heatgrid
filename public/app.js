@@ -608,7 +608,7 @@ async function viewMe() {
 async function viewAdmin() {
   if (!ME.user?.isAdmin) { app.innerHTML = '<p>Admins only.</p>'; return; }
   const d = await api('/api/admin/overview');
-  app.innerHTML = `<section class="hero"><h1>Admin</h1></section>
+  app.innerHTML = `<section class="hero"><h1>Admin</h1><p><a href="/admin/activity" data-nav>See activity</a></p></section>
     <h2 class="sec">Waiting for approval <small>${d.pending.length}</small></h2>
     ${d.pending.map((p) => `<div class="box"><h3>${esc(p.name)}</h3>
       <p><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(p.host)}</a></p>
@@ -829,6 +829,10 @@ async function route() {
     else if (p === '/saved') await viewSaved();
     else if (p === '/me') await viewMe();
     else if (p === '/admin') await viewAdmin();
+    else if (p === '/admin/activity') {
+      if (!ME.user?.isAdmin) { app.innerHTML = '<p>Admins only.</p>'; return; }
+      await (await import('./activity.js')).viewActivity(app, api);
+    }
     else await viewGrid(CFG.hostNiche);
   } catch (e) {
     app.innerHTML = `<p>Something went wrong: ${esc(e.message)}</p>`;

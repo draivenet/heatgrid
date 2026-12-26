@@ -61,6 +61,12 @@ Shared page data is kept in memory for a minute to save database reads. On the W
 - **Surprise me** opens a random app from the grid. Every app has the same chance, whatever its size.
 - **Undiscovered gems** shows three apps that fewer people have opened than most, a new set each day (`pickGems` in `src/gpi.js`). Apps on its list of famous names only fill empty spots. Neither feature adds points or changes a rank.
 
+### Activity
+
+`/admin/activity` shows admins how many people opened apps, clicked through, voted, shared, joined and listed, per day, with the busiest apps and the sites people came from. `src/activity.js` works it out from the `events`, `users` and `projects` tables, so visits cost nothing extra. It leaves out the admin's own visits and doesn't refresh by itself, because each load reads the whole `events` table.
+
+It covers app pages only. Visits to every page, with countries and devices, are in Cloudflare Web Analytics. Cloudflare adds that script to the pages itself, and its reports never reach the Worker.
+
 ### Badges, share pictures and history
 
 - **Badge:** a fixed "Find us on Comuna" image with the app's symbol, one ready-made file per symbol and color (`/b/wa-fun.svg`). Cloudflare serves static files free and without a limit, so badges on busy sites never use up the 100,000 Worker requests a day. It is optional, carries no keywords and links with `rel="nofollow"`, as Google asks for widget links. Keep old badge addresses working: they are pasted on other people's sites.

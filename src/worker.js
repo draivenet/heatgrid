@@ -7,6 +7,7 @@ import {
 } from './seo.js';
 import { reviewSite, CATEGORIES } from './review.js';
 import { finderStep, finderMode, setFinderMode, MODES, DAILY_FINDS } from './finder.js';
+import { activity, RANGES } from './activity.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
 import { picture, readParts } from './picture.js';
 import { safeNext, isAdminUser, googleAuthUrl, readGoogleToken } from './signin.js';
@@ -549,6 +550,13 @@ async function apiAdmin(ctx, path, waitUntil) {
     const finds = (await db.prepare("SELECT host, repo, status, reason, checked_at FROM finds WHERE checked_at IS NOT NULL ORDER BY checked_at DESC LIMIT 20").all()).results;
     const queue = (await db.prepare("SELECT COUNT(*) n FROM finds WHERE status = 'new'").first()).n;
     return json({ held, latest, pending, finder: { mode: await finderMode(db), perDay: DAILY_FINDS, queue, finds } });
+  }
+  if (path === '/api/admin/activity' && ctx.req.method === 'GET') {
+    const q = ctx.url.searchParams;
+    const days = RANGES.includes(Number(q.get('days'))) ? Number(q.get('days')) : 7;
+    const offset = Math.max(-840, Math.min(840, Math.trunc(Number(q.get('offset'))) || 0));
+    const me = { userId: ctx.user.id, visitorId: ctx.visitorId, ipHash: ctx.ipHash };
+    return json(await memo(`activity|${days}|${offset}|${Object.values(me).join('|')}`, () => activity(db, { days, offset, me })));
   }
   if (path === '/api/admin/listing' && ctx.req.method === 'GET') {
     const p = await listingFor(db, ctx.url.searchParams.get('q'));

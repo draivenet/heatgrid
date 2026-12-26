@@ -173,3 +173,15 @@ ol.ranked li{margin:4px 0}
 .tag{display:inline-block;background:var(--pink);color:var(--dark);font-size:13px;padding:0 6px;margin-left:4px}
 table.counts{width:100%;border-collapse:collapse}table.counts td{padding:2px 0;border-bottom:1px solid var(--line)}table.counts td+td{text-align:right}
 ol.placelist h3{margin:14px 0 2px}ol.placelist p{margin:2px 0}
+/* admin activity */
+.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:12px 0}
+.nums button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:2px solid light-dark(#cfd6d2,#2b4a3c);background:var(--card);padding:12px;cursor:pointer}
+.nums [aria-pressed=true]{border-color:var(--deep);box-shadow:inset 0 4px var(--deep)}
+.nums span{font-weight:600}.nums strong{font-size:34px;line-height:1.15}.nums small{color:var(--mute);font-size:13px;line-height:1.3}
+@media(max-width:600px){.nums{grid-template-columns:1fr 1fr}.nums strong{font-size:28px}}
+.plot{position:relative}#plot svg{display:block}
+#plot path{fill:var(--deep)}#plot .hit{fill:transparent}#plot .day:hover path{opacity:.75}
+#plot line{stroke:light-dark(#e2e6e4,#17352a)}#plot text{fill:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+#tip{position:absolute;top:0;pointer-events:none;background:var(--card);border:2px solid var(--line);padding:4px 10px;line-height:1.25;white-space:nowrap}#tip b{display:block;font-size:18px}#tip span{font-size:13px}
+.activity details,.activity .scroll{overflow-x:auto}.activity summary{min-height:44px;display:list-item;padding:10px 0;cursor:pointer;font-weight:600}
+.activity td+td,.activity th+th{text-align:right;font-variant-numeric:tabular-nums}
