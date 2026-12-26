@@ -13,6 +13,8 @@ export const SOURCE_CAP_FLOOR = 20;
 export const RING_MIN = 3;
 export const TREND_DAYS = 3;
 
+export const ANONYMOUS_TRUST = 0.3;
+
 export const WEIGHTS = {
   click: 1,    // outbound click to the maker's site, once per person per day
   share: 2,    // new visitor arriving through the maker's own share link
@@ -55,7 +57,7 @@ export const decay = (ageMs) => Math.pow(0.5, ageMs / (HALF_LIFE_DAYS * DAY));
 // Trust of the person behind an action, 0..1.
 // actor: { userId, platformAgeDays, githubAgeDays, distinctProjects }
 export function trust(actor) {
-  if (!actor || !actor.userId) return 0.3; // anonymous visitor
+  if (!actor || !actor.userId) return ANONYMOUS_TRUST;
   let t = 0.2 + 0.8 * Math.min(1, (actor.platformAgeDays || 0) / 30);
   if ((actor.githubAgeDays || 0) >= 365) t = Math.max(t, 0.6);
   if ((actor.distinctProjects || 0) >= 5) t += 0.1;
@@ -95,7 +97,8 @@ export function ringFactors(events, actors) {
 
 // events: rows for ONE project within the window, status ok and not held.
 // actors: Map userId -> actor info. maker: { userIds:Set, visitorIds:Set, ipHashes:Set }.
-export function score(events, { now = Date.now(), actors = new Map(), maker = null } = {}) {
+// others, people: this project's rows from src/visitors.js and its number of visitors, for the actions that are not in events.
+export function score(events, { now = Date.now(), actors = new Map(), maker = null, others = [], people: visitors = 0 } = {}) {
   const rings = ringFactors(events, actors);
   const perActor = new Map();
   const bySignal = Object.fromEntries(Object.keys(WEIGHTS).map((k) => [k, 0]));
@@ -131,6 +134,13 @@ export function score(events, { now = Date.now(), actors = new Map(), maker = nu
     }
   }
 
+  for (const o of others) {
+    counts[o.type] += o.n;
+    if (o.mine) { discounted += o.n; continue; }
+    items.push(o);
+    bySource.set(o.source, (bySource.get(o.source) || 0) + o.pts);
+  }
+
   // Per-source cap: no single source above 40% of the total (with a small floor so a
   // brand-new project with one source isn't zeroed).
   const total = [...bySource.values()].reduce((x, y) => x + y, 0);
@@ -146,12 +156,13 @@ export function score(events, { now = Date.now(), actors = new Map(), maker = nu
     bySignal[it.type] += p;
     S += p;
   }
-  const people = [...perActor.values()].filter((a) => a.total > 0).length;
+  const people = [...perActor.values()].filter((a) => a.total > 0).length + visitors;
   return { S, gpi: gpiFromPoints(S), bySignal, counts, discounted, people };
 }
 
 // Trending: the same genuine points and caps, counting only the last few days.
-export const trend = (events, opts) => Math.round(100 * score(events.filter((e) => opts.now - e.created_at <= TREND_DAYS * DAY), opts).S) / 100;
+export const trend = (events, opts) => Math.round(100 * score(events.filter((e) => opts.now - e.created_at <= TREND_DAYS * DAY),
+  { ...opts, others: opts.others?.map((o) => ({ ...o, pts: o.recent_pts })) }).S) / 100;
 
 export const gpiFromPoints = (S) => Math.round(100 * Math.log10(1 + Math.max(0, S)));
 

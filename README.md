@@ -54,7 +54,15 @@ Listing needs a signed-in account as well as the human check.
 | Votes, shares and other actions, per address | 40 a minute |
 | Page and data loads, per address | 200 a minute |
 
-Shared page data is kept in memory for a minute to save database reads. On the Workers Free plan Cloudflare stops at its daily limits and never bills. On Workers Paid, also set a spending limit under Billing > Spend limits.
+Shared page data is kept in memory to save database reads. On the Workers Free plan Cloudflare stops at its daily limits and never bills. On Workers Paid, also set a spending limit under Billing > Spend limits.
+
+### Staying inside the free plan
+
+Cloudflare's free plan allows, per day and for all projects in the account together: 100,000 Worker requests, 100,000 written and 5 million read database rows. Each run gets 10 ms of CPU. When a limit is reached, the site stops until midnight UTC. What keeps a visit cheap:
+
+- **One request per page.** The page arrives with its data inside (`bootTag` in `src/worker.js`), and moving around the site reuses the grid for 5 minutes. A first visit takes 1 request, opening an app 1, and landing on an app's page 2.
+- **Few written rows.** Every index entry counts as a written row, so `events` has only the indexes it needs. An open or a click writes 2 rows. The hourly rescore writes only the apps that changed.
+- **A light rescore.** The database adds up the points of people who aren't signed in (`src/visitors.js`). When there is a lot to count, it does that less often than every hour, to stay within 1.5 million read rows a day.
 
 ### Discovery
 
