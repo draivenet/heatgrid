@@ -950,7 +950,7 @@ async function withSsr(ctx, { title, description, head = '', body, niche, status
   return new HTMLRewriter()
     .on('title', { element(e) { if (title) e.setInnerContent(title); } })
     .on('meta[name="description"]', { element(e) { if (description) e.setAttribute('content', description); } })
-    .on('head', { element(e) { e.append(`<meta property="og:site_name" content="Comuna"><meta property="og:title" content="${esc(title || HOME_TITLE)}"><meta property="og:description" content="${esc(description || HOME_DESC)}"><meta name="twitter:card" content="summary">${head}`, { html: true }); } })
+    .on('head', { element(e) { e.append(`<meta property="og:site_name" content="Comuna"><meta property="og:title" content="${esc(title || HOME_TITLE)}"><meta property="og:description" content="${esc(description || HOME_DESC)}"><meta property="og:type" content="website"><meta property="og:image" content="${ctx.url.origin}/share.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="The periodic table of AI-built apps"><meta name="twitter:card" content="summary_large_image">${head}`, { html: true }); } })
     .on('main#app', { element(e) { if (body) e.setInnerContent(body, { html: true }); } })
     .on('body', { element(e) { e.append(boot, { html: true }); } })
     .transform(new Response(page.body, { status, headers: pageHeaders(ctx) }));
