@@ -1,4 +1,4 @@
-import { catColor, pickSymbol, frontOrder, FRONT_TILES, FRONT_SLACK } from './look.js';
+import { catColor, pickSymbol, frontOrder, FRONT_TILES, FRONT_SLACK, coverSvg } from './look.js';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = $('#app');
@@ -522,7 +522,7 @@ async function viewProfile(slug) {
           <button class="btn" type="button" id="sv" aria-pressed="${!!p.saved}">${p.saved ? 'Saved' : 'Save'}</button>
           <button class="btn ghost" type="button" id="sh">Share</button></div>
         <div id="sharebox"></div>
-        ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="${esc(p.name)} preview" onerror="this.remove()">` : ''}
+        ${p.image ? `<img class="shot" src="${esc(p.image)}" alt="${esc(p.name)} preview">` : place ? '' : coverSvg(p)}
         ${place && p.summary ? `<p>${esc(p.summary)}</p>` : p.description && p.description !== p.tagline ? `<p>${esc(p.description)}</p>` : ''}
         ${place && p.reason ? `<div class="box"><h3>Why it ranks here</h3><p>${esc(p.reason)}</p>${(p.leads || []).length ? `<ul>${p.leads.map((l) => `<li><strong>${esc(l)}</strong></li>`).join('')}</ul>` : ''}</div>` : ''}
         ${place ? `<div class="box"><h3>Details</h3><dl class="facts">
@@ -548,6 +548,10 @@ async function viewProfile(slug) {
         <div id="makerbox"></div>
       </div>
     </div>`;
+
+  // The picture comes from the app's own site. When it is gone or blocked, draw one instead.
+  const shot = app.querySelector('img.shot');
+  if (shot) shot.onerror = () => { if (place) shot.remove(); else shot.outerHTML = coverSvg(p); };
 
   const vote = async (type, btn) => {
     arrive();
