@@ -202,6 +202,14 @@ async function apiConfig(ctx) {
   });
 }
 
+// Only numbers, so the daily reminder can ask without signing in. `listed` is what people submitted and got listed in the last day.
+async function apiWaiting({ env }) {
+  return json(await memo('waiting', () => env.DB.prepare(
+    `SELECT COALESCE(SUM(status = 'pending'), 0) waiting, COALESCE(SUM(status = 'live' AND maker_id != ?1 AND created_at > ?2), 0) listed
+     FROM projects WHERE status = 'pending' OR created_at > ?2`
+  ).bind(SYSTEM_USER, now() - DAY).first()));
+}
+
 async function apiGrid(ctx) {
   const niche = ctx.url.searchParams.get('niche') || ctx.niche || '_all';
   const read = async () => (await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first())?.json;
@@ -1301,6 +1309,7 @@ export default {
         res = new Response(llmsTxt(url.origin, env.BRAND_NAME || 'Comuna', LOCAL ? await allCities(env, 3) : [], apps), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
       }
       else if (path === '/api/config') res = await apiConfig(ctx);
+      else if (path === '/api/waiting') res = await apiWaiting(ctx);
       else if (path === '/api/grid') res = await apiGrid(ctx);
       else if (path === '/api/me') res = await apiMe(ctx);
       else if (path === '/api/saved') res = await apiSaved(ctx);
