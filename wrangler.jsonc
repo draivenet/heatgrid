@@ -31,7 +31,7 @@
   "vars": {
     "BRAND_NAME": "Comuna",
     // Main address. workers.dev and www redirect here. Leave empty to serve every address as is.
-    "CANONICAL_HOST": "",
+    "CANONICAL_HOST": "comuna.si",
     // Address used in badge codes. People paste those on their own sites, so it must never change.
     "BADGE_HOST": "comuna.si",
     // Set once a real domain is chosen; niches then live at <niche>.<ROOT_DOMAIN>.
