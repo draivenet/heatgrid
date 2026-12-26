@@ -26,7 +26,7 @@
     { "pattern": "www.comuna.si", "custom_domain": true }
   ],
   "workers_dev": true,
-  "triggers": { "crons": ["7 * * * *"] },
+  "triggers": { "crons": ["7,37 * * * *"] },
   "observability": { "enabled": true },
   "vars": {
     "BRAND_NAME": "Comuna",
