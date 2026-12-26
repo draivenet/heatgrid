@@ -2,6 +2,8 @@
 // GPI = 100 * log10(1 + S), S = sum(weight * genuineness * decay) over the last 30 days, after caps.
 // Pure functions only, so it can be unit-tested without Cloudflare.
 
+import { dayShuffle } from '../public/look.js';
+
 export const DAY = 86400000;
 export const WINDOW_DAYS = 30;
 export const HALF_LIFE_DAYS = 7;
@@ -183,9 +185,7 @@ const FAMOUS = new Set(['lovable.dev', 'bolt.new', 'v0.app', 'cursor.com', 'repl
 export function pickGems(projects, now = Date.now()) {
   const seen = projects.map((p) => p.visitors || 0).sort((a, b) => a - b);
   const median = seen[Math.floor((seen.length - 1) / 2)] || 0;
-  const day = Math.floor(now / DAY);
-  // FNV-1a, so each day shuffles the apps differently but every visitor sees the same set.
-  const order = (slug) => { let h = 2166136261; for (const c of `${day}|${slug}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 15; return Math.imul(h, 2246822519) >>> 0; };
+  const order = dayShuffle(now);
   const famous = (p) => FAMOUS.has(String(p.host || '').replace(/^www\./, ''));
   return projects.filter((p) => (p.visitors || 0) <= median && (p.tier || 1) <= 2)
     .sort((a, b) => famous(a) - famous(b) || order(a.slug) - order(b.slug)).slice(0, GEMS).map((p) => p.slug);

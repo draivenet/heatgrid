@@ -24,3 +24,25 @@ export function plainSymbol(p) {
 // Badges are ready-made files, one for every symbol and color, so showing one never runs the Worker.
 export const badgeFile = (symbol, category) => `/b/${symbol.toLowerCase()}-${catOf(category).toLowerCase().replace(' ', '-')}.svg`;
 export const badgePath = (p) => badgeFile(plainSymbol(p), p.category);
+
+// Shuffles the same way for everyone, and differently each day (UTC). FNV-1a.
+export function dayShuffle(now = Date.now()) {
+  const day = Math.floor(now / 86400000);
+  return (slug) => {
+    let h = 2166136261;
+    for (const c of `${day}|${slug}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    h ^= h >>> 15;
+    return Math.imul(h, 2246822519) >>> 0;
+  };
+}
+
+// The front page shows about this many apps, so it stays one short page however many are listed.
+export const FRONT_TILES = 70;
+export const FRONT_SLACK = 5; // a few more or less when that fills the last row better
+// Which apps those are, most deserving first: everyone with genuine points by rank, then a daily rotation of the rest.
+export function frontOrder(list, now = Date.now()) {
+  const order = dayShuffle(now);
+  const earned = list.filter((p) => p.gpi > 0).sort((a, b) => a.rank - b.rank);
+  const rest = list.filter((p) => !(p.gpi > 0)).sort((a, b) => order(a.slug) - order(b.slug));
+  return [...earned, ...rest];
+}
