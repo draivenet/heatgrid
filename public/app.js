@@ -689,7 +689,32 @@ $('#subf').onsubmit = async (e) => {
 document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
 
 // ---------- router ----------
-function navigate(to) { history.pushState(null, '', to); route(); }
+function navigate(to) { history.pushState(null, '', to); route(); reloadIfOld(); }
+
+// Pages change without a reload, so a tab left open would keep old code and styles after an update.
+// Compare the files this tab started with to the live ones, and reload once when they differ.
+// These are static files, so checking never runs the Worker.
+const FILES = ['/style.css', '/app.js', '/look.js'];
+const readFiles = async (cache) => (await Promise.all(FILES.map(async (f) => {
+  const r = await fetch(f, { cache });
+  if (!r.ok) throw new Error(f);
+  return r.text();
+}))).join('');
+const loaded = readFiles('force-cache').catch(() => null);
+let lastCheck = Date.now();
+async function reloadIfOld() {
+  if (Date.now() - lastCheck < 60000) return;
+  lastCheck = Date.now();
+  try {
+    const before = await loaded;
+    if (before === null || before === await readFiles('no-cache')) return;
+    const typing = document.querySelector('dialog[open]') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+    if (typing || Date.now() - (+sessionStorage.getItem('hg_reloaded') || 0) < 300000) return;
+    sessionStorage.setItem('hg_reloaded', Date.now());
+    location.reload();
+  } catch { /* offline: try again later */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) reloadIfOld(); });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-nav]');
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
