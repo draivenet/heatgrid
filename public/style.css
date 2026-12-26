@@ -18,9 +18,9 @@ nav{display:contents}
 .brand{font-size:32px}.acts .big{display:none}#menu{display:flex}
 .top{position:relative;z-index:20}
 .links{display:none;position:absolute;top:100%;left:0;right:0;flex-direction:column;gap:0;background:var(--bg);border-block:3px solid var(--deep);padding:4px 16px 8px}
-.open::before{content:"";position:fixed;inset:0;background:#000a}.open .bar1{position:relative;background:var(--bg)}
-.open .links{display:flex}.links .small{display:flex}.links a,.links button{min-height:52px;font-size:20px;border-bottom:1px solid var(--line)}.links>:last-child{border-bottom:0}
-.open .bars,#menu .x{display:none}.open #menu .x{display:inline}#menu{touch-action:manipulation}
+.top.open::before{content:"";position:fixed;inset:0;background:#000a}.top.open .bar1{position:relative;background:var(--bg)}
+.top.open .links{display:flex}.links .small{display:flex}.links a,.links button{min-height:52px;font-size:20px;border-bottom:1px solid var(--line)}.links>:last-child{border-bottom:0}
+.top.open .bars,#menu .x{display:none}.top.open #menu .x{display:inline}#menu{touch-action:manipulation}
 body{padding-bottom:calc(66px + env(safe-area-inset-bottom))}
 #tabs{display:grid;grid-template-columns:repeat(4,1fr);position:fixed;inset:auto 0 0;z-index:8;background:var(--bg);border-top:2px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
 #tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:64px;font-size:14px;font-weight:700;line-height:1;text-decoration:none}
@@ -106,6 +106,7 @@ h2.sec{margin:16px 0 8px}
 .top4 .launch div{display:flex;align-items:center;gap:12px;flex:1}.top4 .launch b{flex:none}.top4 .launch span{font-size:14px}
 .top4 .launch:not(:only-child).open{display:none}
 }
+#more{margin:12px 0 0}
 .motto{text-align:center;font-weight:800;font-size:clamp(20px,2vw,27px);margin:20px 0 4px}.center{text-align:center;margin-top:0}
 #card{position:absolute;z-index:5;width:min(290px,calc(100vw - 16px));padding:16px;background:var(--card);color:var(--ink);border:2px solid var(--line);box-shadow:0 10px 30px #0006}
 #card .who{display:flex;gap:12px;align-items:center}
@@ -132,6 +133,8 @@ h2.sec{margin:16px 0 8px}
 .bars i{display:block;height:10px;background:var(--em)}
 .bars em{font-style:normal;text-align:right}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.row.main .btn:not(.em,.ghost){border-color:var(--line)}
+@media(max-width:760px){.row.main{flex-wrap:nowrap}.row.main .btn{flex:1 1 auto;padding:0 6px}.row.main .host{display:none}}
 .box{border:2px solid var(--line);padding:16px;margin:16px 0;background:var(--card)}
 .box h3{margin:0 0 8px}
 input[type=text],input[type=url],select,textarea{width:100%;min-height:46px;border:2px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px}

@@ -1,5 +1,6 @@
+import { betterAddress } from './address.js';
 import { score, trend, pickGems, TREND_DAYS, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY, WINDOW_DAYS } from './gpi.js';
-import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
+import { readSiteMeta, guessCategory, normalizeUrl, shorten } from './meta.js';
 import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
   cityHtml, cityHead, homeHtml, homeHead, methodologyHtml, privacyHtml, rankReason, placeSummary, leaders, activityOf,
@@ -122,9 +123,10 @@ async function memo(key, load) {
   memory.set(key, { value, until: now() + 60000 });
   return value;
 }
-const liveCount = (env, niche) => memo(`count|${niche || ''}`, async () => (await (niche
-  ? env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live' AND niche = ?").bind(niche)
-  : env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'live'")).first()).n);
+// How many apps the rank is out of. The last rank comes from the same rescore as this app's own rank, so the two always agree.
+const rankedCount = (env, p, niche) => memo(`ranked|${niche || ''}|${p.scored_at}`, async () => (await (niche
+  ? env.DB.prepare("SELECT MAX(rank) n FROM projects WHERE status = 'live' AND niche = ?").bind(niche)
+  : env.DB.prepare("SELECT MAX(rank) n FROM projects WHERE status = 'live'")).first()).n || 0);
 
 // Per-address limits, checked before any database work. The numbers are in wrangler.jsonc.
 async function tooMany(req, env, path) {
@@ -252,7 +254,7 @@ async function apiProject(ctx, slug) {
   if (!p) return err(404, 'Project not found');
   const out = publicProject(p);
   const n = await nicheOf(ctx.env, p.niche);
-  out.totalProjects = await liveCount(ctx.env, n?.slug);
+  out.totalProjects = await rankedCount(ctx.env, p, n?.slug);
   out.path = pathOf(p, n);
   out.nicheName = n?.name || null;
   if (p.kind === 'place') {
@@ -455,7 +457,7 @@ async function apiSubmit(ctx, waitUntil) {
     `INSERT INTO projects (symbol, slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at,
        claimed, status, review_reason, submitted, submit_visitor, submit_ip)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-  ).bind(symbol, slug, landed, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600),
+  ).bind(symbol, slug, landed, host, name, shorten(meta.description, 140), shorten(meta.description, 600),
     meta.icon, meta.image, category, niche, ctx.user?.id ?? SYSTEM_USER, rand(16), colorFor(host), now(),
     ctx.user ? 1 : 0, review.ok ? 'live' : 'pending', review.reason, ctx.visitorId, ctx.ipHash).run();
   await markMaker(ctx);
@@ -732,16 +734,21 @@ async function importSites(ctx, b) {
   for (const raw of urls) {
     const url = normalizeUrl(raw);
     if (!url) { out.push({ url: raw, error: 'bad url' }); continue; }
-    const host = new URL(url).hostname.replace(/^www\./, '');
-    if (await db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(host).first()) { out.push({ url, skipped: 'already listed' }); continue; }
+    const listed = (h) => db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(h).first();
+    let host = new URL(url).hostname.replace(/^www\./, '');
+    if (await listed(host)) { out.push({ url, skipped: 'already listed' }); continue; }
     const meta = await readSiteMeta(url);
     if (!meta.ok) { out.push({ url, error: meta.error }); continue; }
+    // A renamed product redirects to its new address, so list it under that one.
+    const landed = new URL(meta.url || url).hostname.replace(/^www\./, '');
+    if (landed !== host && await listed(landed)) { out.push({ url, skipped: 'already listed' }); continue; }
+    host = landed;
     const name = (meta.name || host.split('.')[0]).slice(0, 60);
     const slug = await uniqueSlug(db, name);
     await db.prepare(
       `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at, claimed, sources)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
-    ).bind(slug, meta.url || url, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600), meta.icon, meta.image,
+    ).bind(slug, meta.url || url, host, name, shorten(meta.description, 140), shorten(meta.description, 600), meta.icon, meta.image,
       CATEGORIES.includes(b.category) ? b.category : guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`),
       b.niche || null, SYSTEM_USER, rand(16), colorFor(host), now(), JSON.stringify([meta.url || url])).run();
     out.push({ url, slug, name });
@@ -1076,7 +1083,7 @@ async function profilePage(ctx, slug) {
   const n = n0;
   const path = pathOf(p, n);
   const image = p.kind === 'place' ? p.image : ctx.url.origin + picturePath(p);
-  const total = await liveCount(ctx.env, n?.slug);
+  const total = await rankedCount(ctx.env, p, n?.slug);
   const x = p.kind === 'place' ? await placeExtras(ctx.env, p, n) : { leads: [] };
   const ssrBody = projectHtml(p, { brand, total, path, nicheName: n?.name, cityName: n?.city ? CITIES[n.city]?.name : null, cat: n?.category, noun: x.noun, leads: x.leads });
   const ssrHead = projectHead(p, { origin: ctx.url.origin, brand, path, cat: n?.category });
@@ -1250,11 +1257,8 @@ export async function rebuild(env) {
 export default {
   async fetch(req, env, ectx) {
     const url = new URL(req.url);
-    // Once a custom domain is live, send the old workers.dev address and www there (GitHub sign-in only knows one).
-    if (env.CANONICAL_HOST && url.hostname !== env.CANONICAL_HOST && (url.hostname.endsWith('.workers.dev') || url.hostname === 'www.' + env.CANONICAL_HOST)) {
-      url.hostname = env.CANONICAL_HOST;
-      return Response.redirect(url.toString(), 301);
-    }
+    const better = betterAddress(req.url, env.CANONICAL_HOST);
+    if (better) return Response.redirect(better, req.method === 'GET' || req.method === 'HEAD' ? 301 : 308);
     const path = url.pathname;
     const first = path.split('/')[1] || '';
     const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'privacy', 'api', 'auth', 'go', 'p', 'picture', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);

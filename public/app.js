@@ -1,4 +1,4 @@
-import { catColor, pickSymbol } from './look.js';
+import { catColor, pickSymbol, frontOrder, FRONT_TILES, FRONT_SLACK } from './look.js';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = $('#app');
@@ -147,8 +147,16 @@ function layout(list, width) {
   return best;
 }
 
+// Of a few lists of about the same length, the one that leaves the fewest gaps. A tie goes to the longer list.
+function bestFit(lists, width) {
+  const gaps = (list) => { const l = layout(list, width); return l.holes.reduce((n, h) => n + h.w * h.h, 0) / l.unit ** 2; };
+  return lists.map((list) => ({ list, gaps: gaps(list) })).sort((a, b) => a.gaps - b.gaps || b.list.length - a.list.length)[0].list;
+}
+
 let gridWatch;
-function renderGrid(el, list, none = 'No apps match.') {
+// Pass several lists to show the one that fits the screen best.
+function renderGrid(el, lists, none = 'No apps match.') {
+  const options = Array.isArray(lists[0]) ? lists : [lists];
   let last = 0;
   const at = (r, c, w = 1, h = 1) => `grid-area:${r + 1}/${c + 1}/span ${h}/span ${w}`;
   const draw = () => {
@@ -156,6 +164,7 @@ function renderGrid(el, list, none = 'No apps match.') {
     if (!width || width === last) return;
     last = width;
     hideCard();
+    const list = options.length > 1 ? bestFit(options, width) : options[0];
     if (!list.length) { el.style.cssText = ''; el.innerHTML = `<p class="none">${none}</p>`; return; }
     const l = layout(list, width);
     const phone = l.unit === 2;
@@ -175,7 +184,7 @@ function renderGrid(el, list, none = 'No apps match.') {
   gridWatch = new ResizeObserver(draw);
   gridWatch.observe(el);
   draw();
-  bindCard(el, list);
+  bindCard(el, options.at(-1));
 }
 
 // ---------- the card that opens from a tile ----------
@@ -224,14 +233,16 @@ function bindCard(el, list) {
 
 // Surprise me: every app has the same chance, and none comes up twice until all have.
 let unseen = [];
-async function surprise(all) {
+async function surprise(all, showAll) {
   if (!all.length) return;
   if (!unseen.some((s) => all.some((p) => p.slug === s))) unseen = all.map((p) => p.slug);
   const pool = all.filter((p) => unseen.includes(p.slug));
   const p = pool[Math.floor(Math.random() * pool.length)];
   unseen = unseen.filter((s) => s !== p.slug);
   hideCard();
-  const el = app.querySelector(`[data-tile="${p.slug}"]`);
+  const find = () => app.querySelector(`[data-tile="${p.slug}"]`);
+  if (!find()) showAll?.();
+  const el = find();
   if (!el) return navigate(p.path || `/p/${p.slug}`);
   el.scrollIntoView({ block: 'center' });
   // A quick flicker across the table before it lands.
@@ -244,7 +255,7 @@ async function surprise(all) {
       t.classList.remove('blink');
     }
   }
-  if (el.isConnected) showCard(el, p, () => surprise(all));
+  if (el.isConnected) showCard(el, p, () => surprise(all, showAll));
 }
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#card,[data-tile],#lucky')) hideCard(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCard(); });
@@ -255,7 +266,18 @@ const SORTS = {
   new: ['Newest', (a, b) => (b.createdAt || 0) - (a.createdAt || 0) || a.rank - b.rank],
   az: ['A to Z', (a, b) => a.name.localeCompare(b.name)],
 };
-const filter = { cat: '', q: '', sort: 'top' };
+const filter = { cat: '', q: '', sort: 'top', all: false };
+// The apps for a short front page, in a few lengths so that the grid can take the one that fills its rows.
+function frontLists(list) {
+  const sort = SORTS[filter.sort][1];
+  const order = filter.sort === 'top' ? frontOrder(list) : list;
+  return Array.from({ length: 2 * FRONT_SLACK + 1 }, (_, i) => {
+    const shown = order.slice(0, FRONT_TILES - FRONT_SLACK + i);
+    // Size steps are shares of the apps shown. Without this, a long list would fill the page with big tiles.
+    const n = shown.filter((p) => p.gpi > 0).length;
+    return (n > 0 && filter.sort === 'top' ? shown.map((p, k) => (k < n ? { ...p, tier: CFG.tiers.find((t) => k < Math.max(1, Math.round(t.upTo * n))).size } : p)) : shown).sort(sort);
+  });
+}
 // Fix up a fresh copy of the grid data.
 function prepare(data) {
   const all = [...data.fresh, ...data.grid];
@@ -330,6 +352,7 @@ async function viewGrid(niche) {
     <div class="lane top4">${data.fresh.slice(0, 4).map((p) => bar(p)).join('')}${data.fresh.length < 4 ? addBar(data.fresh.length) : ''}</div>
     <div class="gridhead"><h2 class="sec">The grid</h2><div class="legend">${cats.map((c) => `<button type="button" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}</div>${sizeLegend()}</div>
     ${data.grid.length ? '<div class="grid" id="grid"></div>' : '<div class="empty"><h2>The grid is waiting for its first apps</h2><p class="muted">New listings spend 72 hours in Fresh launches, then take their place here.</p><button class="btn em" type="button" data-add>List your app</button></div>'}
+    <p class="center" id="more" hidden><button class="btn ghost" type="button"></button></p>
     ${gems.length ? `<h2 class="sec">Undiscovered gems <small>Few people have opened these here yet. New picks every day.</small></h2><div class="lane gems">${gems.map((p) => bar(p)).join('')}</div>` : ''}
     <p class="motto">Placement is earned, never bought.</p>
     <p class="muted center">Color shows the category. Size shows how much real engagement an app has earned.</p>`;
@@ -339,13 +362,23 @@ async function viewGrid(niche) {
     $('#cat').value = filter.cat;
     if (!data.grid.length) return;
     const list = data.grid.filter((p) => (!filter.cat || p.category === filter.cat) && (!q || `${p.name} ${p.tagline || ''} ${p.category || ''}`.toLowerCase().includes(q)));
-    renderGrid($('#grid'), list.sort(SORTS[filter.sort][1]));
+    list.sort(SORTS[filter.sort][1]);
+    // Searching or picking a category always looks through every app.
+    const long = !q && !filter.cat && list.length > FRONT_TILES + FRONT_SLACK;
+    renderGrid($('#grid'), long && !filter.all ? frontLists(list) : list);
+    $('#more').hidden = !long;
+    $('#more button').textContent = filter.all ? 'Show fewer' : `Show all ${list.length} apps`;
   };
   draw();
+  $('#more button').onclick = () => {
+    filter.all = !filter.all;
+    draw();
+    if (!filter.all) $('#grid').scrollIntoView({ block: 'start' });
+  };
   $('#lucky').onclick = () => {
     // Clear the filters first, so that any app can come up.
     if (filter.q || filter.cat) { filter.q = filter.cat = $('#q').value = ''; draw(); }
-    surprise(all.filter((p) => p.rank));
+    surprise(all.filter((p) => p.rank), () => { filter.all = true; draw(); });
   };
   $('#q').oninput = (e) => { filter.q = e.target.value; draw(); };
   $('#cat').onchange = (e) => { filter.cat = e.target.value; draw(); };
@@ -415,8 +448,8 @@ async function viewProfile(slug) {
           ${act('directions', p.directionsUrl, 'Directions', p.phone ? 'btn' : 'btn em')}
           ${p.hasWebsite ? act('website', p.url, 'Website') : ''}
           ${p.menuUrl ? act('menu', p.menuUrl, 'Menu') : ''}</div>` : ''}
-        <div class="row">
-          ${place ? '' : `<a class="btn em" href="${goHref}" id="visit" rel="noopener">Visit ${esc(p.host)}</a>`}
+        <div class="row main">
+          ${place ? '' : `<a class="btn em" href="${goHref}" id="visit" rel="noopener" aria-label="Visit ${esc(p.host)}">Visit<span class="host">&nbsp;${esc(p.host)}</span></a>`}
           <button class="btn" type="button" id="up" aria-pressed="${!!p.upvoted}">${p.upvoted ? 'Upvoted' : 'Upvote'}</button>
           <button class="btn" type="button" id="sv" aria-pressed="${!!p.saved}">${p.saved ? 'Saved' : 'Save'}</button>
           <button class="btn ghost" type="button" id="sh">Share</button></div>
