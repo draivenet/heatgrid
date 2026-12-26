@@ -48,6 +48,11 @@ Listing without sign-in turns on once the real Turnstile keys are set, because t
 
 Shared page data is kept in memory for a minute to save database reads. On the Workers Free plan Cloudflare stops at its daily limits and never bills. On Workers Paid, also set a spending limit under Billing > Spend limits.
 
+### Discovery
+
+- **Surprise me** opens a random app from the grid. Every app has the same chance, whatever its size.
+- **Undiscovered gems** shows three apps that fewer people have opened than most, a new set each day (`pickGems` in `src/gpi.js`). Apps on its list of famous names only fill empty spots. Neither feature adds points or changes a rank.
+
 ### Badges, share pictures and history
 
 - **Badge:** a fixed "Find us on Comuna" image with the app's symbol, one ready-made file per symbol and color (`/b/wa-fun.svg`). Cloudflare serves static files free and without a limit, so badges on busy sites never use up the 100,000 Worker requests a day. It is optional, carries no keywords and links with `rel="nofollow"`, as Google asks for widget links. Keep old badge addresses working: they are pasted on other people's sites.

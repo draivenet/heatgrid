@@ -1,4 +1,4 @@
-import { score, trend, TREND_DAYS, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY, WINDOW_DAYS } from './gpi.js';
+import { score, trend, pickGems, TREND_DAYS, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY, WINDOW_DAYS } from './gpi.js';
 import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
 import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
@@ -1106,7 +1106,8 @@ export async function rebuild(env) {
   const apps = sorted.filter((p) => p.kind !== 'place' && !p.niche).map((p) => ({ ...p }));
   rankAndTier(apps);
   const at = new Map(apps.map((p) => [p.id, { rank: p.rank, tier: p.tier }]));
-  updates.push(snap('_all', apps.map((p) => tile(p, at.get(p.id))), fresh.filter((p) => p.kind !== 'place')));
+  const gems = pickGems(apps.map((p) => ({ slug: p.slug, host: p.host, tier: at.get(p.id).tier, visitors: visitors.get(p.id) || 0 })), t);
+  updates.push(snap('_all', apps.map((p) => tile(p, at.get(p.id))), fresh.filter((p) => p.kind !== 'place'), { gems }));
   // Each run replaces today's row, so the last one of the day stays.
   const day = [...apps.map((p) => ({ ...p, ...at.get(p.id) })), ...fresh.filter((p) => p.kind !== 'place' && !p.niche)];
   updates.push(db.prepare('INSERT OR REPLACE INTO history VALUES (?, ?)')

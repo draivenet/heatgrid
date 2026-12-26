@@ -157,9 +157,9 @@ let cardTimer;
 function hideCard() {
   clearTimeout(cardTimer);
   $('#card')?.remove();
-  $('.tile.on')?.classList.remove('on');
+  $('.tile.on,.launch.on')?.classList.remove('on');
 }
-function showCard(a, p) {
+function showCard(a, p, again) {
   clearTimeout(cardTimer);
   if (a.classList.contains('on')) return;
   hideCard();
@@ -169,22 +169,23 @@ function showCard(a, p) {
   card.innerHTML = `<div class="who"><i style="background:${catColor(p.category)}">${symbol(p)}</i><div><b>${esc(p.name)}</b><span>${esc(p.kind === 'place' ? p.address || '' : p.category || '')}</span></div></div>
     ${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}
     <small>${p.note ? esc(p.note) : p.gpi > 0 ? `#${p.rank} on the grid, score ${p.gpi}` : 'No engagement yet'}${p.forSale ? ' · For sale' : ''}${p.isDemo ? ' · Demo' : ''}</small>
-    <div class="row">${p.kind === 'place' ? '' : `<a class="btn em" href="/go/${esc(p.slug)}" target="_blank" rel="noopener">Open app ↗</a>`}<a class="btn ghost" href="${pathFor(p)}" data-nav>Details</a></div>`;
+    <div class="row">${p.kind === 'place' ? '' : `<a class="btn em" href="/go/${esc(p.slug)}" target="_blank" rel="noopener">Open app ↗</a>`}<a class="btn ghost" href="${pathFor(p)}" data-nav>Details</a></div>${again ? '<button class="again" type="button">Surprise me again</button>' : ''}`;
+  if (again) card.querySelector('.again').onclick = again;
   document.body.append(card);
   const t = a.getBoundingClientRect(), k = card.getBoundingClientRect(), vw = document.documentElement.clientWidth;
   // Grow from the tile's lower right corner, and flip or slide to stay on screen.
   const x = Math.max(8, Math.min(vw - k.width - 8, t.left + Math.min(t.width * 0.7, 120)));
   const below = t.top + Math.min(t.height * 0.8, 110);
-  const y = below + k.height > innerHeight - 8 ? Math.max(8, t.top - k.height + 12) : below;
+  const y = below + k.height > innerHeight - $('#tabs').offsetHeight - 8 ? Math.max(8, t.top - k.height + 12) : below;
   card.style.left = `${x + scrollX}px`;
   card.style.top = `${y + scrollY}px`;
   card.onpointerenter = () => clearTimeout(cardTimer);
-  card.onpointerleave = (e) => { if (e.pointerType === 'mouse') cardTimer = setTimeout(hideCard, 200); };
+  card.onpointerleave = (e) => { if (e.pointerType === 'mouse' && !again) cardTimer = setTimeout(hideCard, 200); };
 }
 function bindCard(el, list) {
   const find = (e) => { const a = e.target.closest('[data-tile]'); return a && [a, list.find((p) => p.slug === a.dataset.tile)]; };
-  el.onpointerover = (e) => { const f = e.pointerType === 'mouse' && find(e); if (f) { clearTimeout(cardTimer); cardTimer = setTimeout(() => showCard(...f), $('#card') ? 60 : 120); } };
-  el.onpointerout = (e) => { if (e.pointerType === 'mouse' && !e.relatedTarget?.closest?.('#card')) { clearTimeout(cardTimer); cardTimer = setTimeout(hideCard, 200); } };
+  el.onpointerover = (e) => { const f = e.pointerType === 'mouse' && !$('#card .again') && find(e); if (f) { clearTimeout(cardTimer); cardTimer = setTimeout(() => showCard(...f), $('#card') ? 60 : 120); } };
+  el.onpointerout = (e) => { if (e.pointerType === 'mouse' && !$('#card .again') && !e.relatedTarget?.closest?.('#card')) { clearTimeout(cardTimer); cardTimer = setTimeout(hideCard, 200); } };
   // A finger can't hover, so the first tap opens the card. Mouse clicks and the keyboard go to the app's page.
   el.onclick = (e) => {
     const f = find(e);
@@ -194,7 +195,32 @@ function bindCard(el, list) {
     showCard(...f);
   };
 }
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#card,[data-tile]')) hideCard(); });
+
+// Surprise me: every app has the same chance, and none comes up twice until all have.
+let unseen = [];
+async function surprise(all) {
+  if (!all.length) return;
+  if (!unseen.some((s) => all.some((p) => p.slug === s))) unseen = all.map((p) => p.slug);
+  const pool = all.filter((p) => unseen.includes(p.slug));
+  const p = pool[Math.floor(Math.random() * pool.length)];
+  unseen = unseen.filter((s) => s !== p.slug);
+  hideCard();
+  const el = app.querySelector(`[data-tile="${p.slug}"]`);
+  if (!el) return navigate(p.path || `/p/${p.slug}`);
+  el.scrollIntoView({ block: 'center' });
+  // A quick flicker across the table before it lands.
+  if (!matchMedia('(prefers-reduced-motion:reduce)').matches) {
+    const tiles = [...app.querySelectorAll('.tile')];
+    for (let i = 0; i < 7 && tiles.length > 1; i++) {
+      const t = tiles[Math.floor(Math.random() * tiles.length)];
+      t.classList.add('blink');
+      await new Promise((done) => setTimeout(done, 70));
+      t.classList.remove('blink');
+    }
+  }
+  if (el.isConnected) showCard(el, p, () => surprise(all));
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#card,[data-tile],#lucky')) hideCard(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideCard(); });
 
 // ---------- views ----------
@@ -260,7 +286,8 @@ async function viewGrid(niche) {
   const data = await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : ''));
   const info = niche ? CFG.niches.find((n) => n.slug === niche) : null;
   document.title = info ? `${info.name} · Comuna` : 'Comuna · the periodic table of AI-built apps';
-  prepare(data);
+  const all = prepare(data);
+  const gems = (data.gems || []).map((s) => data.grid.find((p) => p.slug === s)).filter(Boolean);
   // Only offer categories that have something in them.
   const cats = CFG.categories.filter((c) => data.grid.some((p) => p.category === c));
   if (!cats.includes(filter.cat)) filter.cat = '';
@@ -270,13 +297,14 @@ async function viewGrid(niche) {
       <p>${info ? esc(info.description || '') : 'Every app earns its space through genuine engagement.'}</p></section>
     <div class="search"><input id="q" type="search" placeholder="Search apps…" aria-label="Search apps" value="${esc(filter.q)}">
       <select id="cat" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option ${c === filter.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-      <select id="sort" aria-label="Sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === filter.sort ? 'selected' : ''}>Sort: ${n}</option>`).join('')}</select></div>
+      <select id="sort" aria-label="Sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === filter.sort ? 'selected' : ''}>Sort: ${n}</option>`).join('')}</select><button id="lucky" type="button">Surprise me</button></div>
     ${niches.length || niche ? `<div class="row">${niche ? '<a class="chip" href="/" data-nav>All apps</a>' : ''}${niches.map((n) => `<a class="chip" href="/n/${esc(n.slug)}" data-nav>${esc(n.name)}</a>`).join('')}</div>` : ''}
     <div class="chips" role="group" aria-label="Category"><button type="button" data-c="">All</button>${cats.map((c) => `<button type="button" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}</div>
     <h2 class="sec">Fresh launches${data.fresh.length > 4 ? ' <small><a href="/new" data-nav>See all</a></small>' : ''}</h2>
     <div class="lane top4">${data.fresh.slice(0, 4).map((p) => bar(p)).join('')}${data.fresh.length < 4 ? addBar(data.fresh.length) : ''}</div>
     <div class="gridhead"><h2 class="sec">The grid</h2><div class="legend">${cats.map((c) => `<button type="button" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}</div>${sizeLegend()}</div>
     ${data.grid.length ? '<div class="grid" id="grid"></div>' : '<div class="empty"><h2>The grid is waiting for its first apps</h2><p class="muted">New listings spend 72 hours in Fresh launches, then take their place here.</p><button class="btn em" type="button" data-add>List your app</button></div>'}
+    ${gems.length ? `<h2 class="sec">Undiscovered gems <small>Few people have opened these here yet. New picks every day.</small></h2><div class="lane gems">${gems.map((p) => bar(p)).join('')}</div>` : ''}
     <p class="motto">Placement is earned, never bought.</p>
     <p class="muted center">Color shows the category. Size shows how much real engagement an app has earned.</p>`;
   const draw = () => {
@@ -288,6 +316,11 @@ async function viewGrid(niche) {
     renderGrid($('#grid'), list.sort(SORTS[filter.sort][1]));
   };
   draw();
+  $('#lucky').onclick = () => {
+    // Clear the filters first, so that any app can come up.
+    if (filter.q || filter.cat) { filter.q = filter.cat = $('#q').value = ''; draw(); }
+    surprise(all.filter((p) => p.rank));
+  };
   $('#q').oninput = (e) => { filter.q = e.target.value; draw(); };
   $('#cat').onchange = (e) => { filter.cat = e.target.value; draw(); };
   $('#sort').onchange = (e) => { filter.sort = e.target.value; draw(); };
