@@ -46,3 +46,35 @@ export function frontOrder(list, now = Date.now()) {
   const rest = list.filter((p) => !(p.gpi > 0)).sort((a, b) => order(a.slug) - order(b.slug));
   return [...earned, ...rest];
 }
+
+// Breaks a name into rows of tiles, as large as the picture allows. Words longer than a row are split.
+export function tileRows(name, width = 1200, height = 630) {
+  const words = [...String(name).toUpperCase().trim().split(/\s+/)].map((w) => [...w]);
+  for (let across = 7; ; across++) {
+    const size = width / across, room = across - 1, rows = [];
+    for (const word of words) {
+      const last = rows.at(-1);
+      if (last && last.length + 1 + word.length <= room) { last.push(' ', ...word); continue; }
+      for (let i = 0; i < word.length; i += room) rows.push(word.slice(i, i + room));
+    }
+    // Rather make the tiles smaller than split a word, until they get too small to read.
+    const split = words.some((w) => w.length > room);
+    if (rows.length * size <= height * 0.9 && (!split || across >= 14)) return { size, rows };
+  }
+}
+const escXml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// The picture for an app whose site has none: its name spelled in tiles. Drawn by the page, so it costs no request.
+export function coverSvg(p) {
+  const W = 1200, H = 630, { size, rows } = tileRows(p.name);
+  const shade = dayShuffle(0); // always the same pattern for the same app
+  const longest = Math.max(...rows.map((r) => r.length));
+  const x0 = (W - longest * size) / 2, y0 = (H - rows.length * size) / 2, gap = size * 0.06;
+  let tiles = '';
+  for (let r = -Math.ceil(y0 / size); y0 + r * size < H; r++) for (let c = -Math.ceil(x0 / size); x0 + c * size < W; c++) {
+    const ch = rows[r]?.[c]?.trim(), x = x0 + c * size, y = y0 + r * size;
+    const box = `x="${(x + gap / 2).toFixed(1)}" y="${(y + gap / 2).toFixed(1)}" width="${(size - gap).toFixed(1)}" height="${(size - gap).toFixed(1)}"`;
+    tiles += ch ? `<rect ${box} fill="#050806"/><text x="${(x + size / 2).toFixed(1)}" y="${(y + size * 0.71).toFixed(1)}">${escXml(ch)}</text>`
+      : `<rect ${box} fill="#fff" opacity="${(shade(`${p.slug}|${r}|${c}`) % 5 * 0.035 + 0.03).toFixed(3)}"/>`;
+  }
+  return `<svg class="shot cover" viewBox="0 0 ${W} ${H}" role="img" aria-label="${escXml(p.name)} spelled in tiles" style="background:${catColor(p.category)}"><g fill="#fff" text-anchor="middle" font-weight="800" font-size="${(size * 0.6).toFixed(1)}">${tiles}</g></svg>`;
+}
