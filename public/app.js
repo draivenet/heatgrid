@@ -51,7 +51,18 @@ function ensureHuman() {
   });
 }
 
-const signIn = (next = location.pathname) => { location.href = (CFG.devLogin && !CFG.signInGithub ? '/auth/dev?next=' : '/auth/github?next=') + encodeURIComponent(next); };
+// With both Google and GitHub on, people pick one first; with one, they go straight there.
+const choice = () => CFG.signInGoogle && CFG.signInGithub;
+const signInLabel = () => (choice() ? 'Sign in' : CFG.signInGoogle ? 'Sign in with Google' : 'Sign in with GitHub');
+const authUrl = (provider, next) => `/auth/${provider}?next=${encodeURIComponent(next)}`;
+function signIn(next = location.pathname, provider = '') {
+  if (!provider && choice()) {
+    $('#with-google').href = authUrl('google', next);
+    $('#with-github').href = authUrl('github', next);
+    return $('#signin').showModal();
+  }
+  location.href = authUrl(provider || (CFG.signInGoogle ? 'google' : CFG.signInGithub ? 'github' : 'dev'), next);
+}
 
 // ---------- nav ----------
 const TABS = [
@@ -64,9 +75,9 @@ function renderNav() {
   const u = ME.user;
   $('#nav').innerHTML = `<div class="links">${TABS.map(([h, n]) => `<a class="tab" href="${h}" data-nav>${n}</a>`).join('')}<a href="/about" data-nav>How it works</a>
     ${u ? `<a href="/me" data-nav>My apps</a>${u.isAdmin ? `<a href="/admin" data-nav>Admin${ME.waiting ? ` (${ME.waiting})` : ''}</a>` : ''}` : ''}
-    ${u ? '<a class="small" href="/auth/logout">Sign out</a>' : CFG.signIn ? '<button class="small" type="button" data-signin>Sign in with GitHub</button>' : ''}</div>
+    ${u ? '<a class="small" href="/auth/logout">Sign out</a>' : CFG.signIn ? `<button class="small" type="button" data-signin>${signInLabel()}</button>` : ''}</div>
     <div class="acts">${u ? '<a class="btn ghost big" href="/auth/logout">Sign out</a>'
-      : CFG.signIn ? '<button class="btn ghost big" type="button" title="Sign in with GitHub" data-signin>Sign in</button>' : ''}<button class="btn em" id="add" type="button">List <span class="big">your</span> app</button>
+      : CFG.signIn ? `<button class="btn ghost big" type="button" title="${signInLabel()}" data-signin>Sign in</button>` : ''}<button class="btn em" id="add" type="button">List <span class="big">your</span> app</button>
       <button id="menu" type="button" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="30" fill="none" stroke="currentColor" stroke-width="3"><path d="M2 5h20M2 12h20M2 19h20"/></svg></button></div>`;
   $('#tabs').innerHTML = TABS.map(([h, n, d]) => `<a href="${h}" data-nav><svg viewBox="0 0 24 24" width="26" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">${d}</svg>${n}</a>`).join('');
   $('#add').onclick = openSubmit;
@@ -284,7 +295,7 @@ async function viewSaved() {
   const head = '<section class="hero"><h1>Saved</h1><p>Apps you want to come back to.</p></section>';
   const empty = (title, text, btn) => `${head}<div class="empty" style="margin-top:20px"><h2>${title}</h2><p class="muted">${text}</p>${btn}</div>`;
   if (!ME.user) {
-    app.innerHTML = empty('Sign in to save apps', 'Your saved apps show up here on every device. Each save also helps the app grow its tile.', CFG.signIn ? '<button class="btn em" type="button" id="si3">Sign in with GitHub</button>' : '');
+    app.innerHTML = empty('Sign in to save apps', 'Your saved apps show up here on every device. Each save also helps the app grow its tile.', CFG.signIn ? `<button class="btn em" type="button" id="si3">${signInLabel()}</button>` : '');
     const b = $('#si3');
     if (b) b.onclick = () => signIn('/saved');
     return;
@@ -535,7 +546,7 @@ function bindCopy(root) {
 }
 
 async function viewMe() {
-  if (!ME.user) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Sign in to see your projects</h2>${CFG.signIn ? '<button class="btn" id="si2" type="button">Sign in with GitHub</button>' : ''}</div>`; const s = $('#si2'); if (s) s.onclick = () => signIn('/me'); return; }
+  if (!ME.user) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Sign in to see your projects</h2>${CFG.signIn ? `<button class="btn" id="si2" type="button">${signInLabel()}</button>` : ''}</div>`; const s = $('#si2'); if (s) s.onclick = () => signIn('/me'); return; }
   document.title = 'My apps · Comuna';
   app.innerHTML = `<section class="hero"><h1>My apps</h1><p>Share each app's link to grow its tile. Open an app to get its picture, badge and signup webhook.</p></section>
     ${ME.projects.length ? `<div class="lane">${ME.projects.map((p) => (p.status === 'live' ? bar(p) : `<div class="box"><h3>${esc(p.name)}</h3><p class="muted">${p.status === 'pending' ? 'Waiting for a quick look before it goes live.' : 'Not on the grid.'}</p></div>`)).join('')}</div>` : '<div class="empty"><h2>No apps yet</h2><button class="btn em" type="button" data-add>List your app free</button></div>'}`;
@@ -637,9 +648,12 @@ function subNote(text, bad = false) {
 function openSubmit() {
   const dlg = $('#submit');
   $('#url').value = '';
-  $('#go').textContent = needsSignIn() ? 'Sign in with GitHub to list it' : 'List it free';
+  const both = needsSignIn() && choice();
+  $('#go').textContent = both ? 'Continue with GitHub' : needsSignIn() ? `${signInLabel()} to list it` : 'List it free';
+  $('#go-google')?.remove();
+  if (both) $('#go').insertAdjacentHTML('beforebegin', '<button class="btn" id="go-google" type="submit" value="google">Continue with Google</button>');
   subNote(needsSignIn()
-    ? 'You need a free GitHub account to list an app. Enter your address, sign in, and we check it as soon as you are back.'
+    ? `You need ${both ? 'an account' : `a free ${CFG.signInGoogle ? 'Google' : 'GitHub'} account`} to list an app. Enter your address, sign in, and we check it as soon as you are back.`
     : "That's all we need. We read your page and check it automatically. Most sites go live right away.");
   dlg.showModal();
   $('#url').focus();
@@ -650,7 +664,7 @@ $('#subf').onsubmit = async (e) => {
   if (needsSignIn()) {
     if (!CFG.signIn) return subNote('Sign-in is not set up yet', true);
     sessionStorage.setItem('hg_pending_url', url);
-    return signIn('/?submit=1');
+    return signIn('/?submit=1', choice() ? e.submitter?.value || 'github' : '');
   }
   if (!(await ensureHuman())) return subNote(humanWhy || 'The human check did not finish, so nothing was listed. Please try again.', true);
   const go = $('#go');
@@ -697,7 +711,7 @@ async function route() {
     const seg = p.split('/').filter(Boolean);
     const isCity = seg[0] && CFG.cities[seg[0]];
     // Server-rendered pages: keep the server's content; reload when reached in-app.
-    if (p === '/methodology' || (isCity && seg.length === 1)) { if (!initial) location.reload(); return; }
+    if (p === '/methodology' || p === '/privacy' || (isCity && seg.length === 1)) { if (!initial) location.reload(); return; }
     if (p === '/about') { viewAbout(); return; }
     if (isCity && seg.length === 3) await viewProfile(seg[2]);
     else if (isCity && seg.length === 2) await viewCategory(seg[0], seg[1]);

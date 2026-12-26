@@ -8,7 +8,7 @@
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/sitemap.xml", "/robots.txt", "/llms.txt", "/api/*", "/auth/*", "/go/*", "/p/*", "/picture/*", "/n/*", "/qr/*", "/methodology", "/about"]
+    "run_worker_first": ["/", "/sitemap.xml", "/robots.txt", "/llms.txt", "/api/*", "/auth/*", "/go/*", "/p/*", "/picture/*", "/n/*", "/qr/*", "/methodology", "/about", "/privacy"]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "heatgrid", "database_id": "f4ec77b0-3114-4583-9488-3f50e9e91e3d", "migrations_dir": "migrations" }
@@ -36,7 +36,10 @@
     "BADGE_HOST": "comuna.si",
     // Set once a real domain is chosen; niches then live at <niche>.<ROOT_DOMAIN>.
     "ROOT_DOMAIN": "",
+    // Shown on /privacy and on Google's sign-in screen.
+    "CONTACT_EMAIL": "info@draive.net",
     // Comma-separated GitHub logins that can open /admin.
+    // Google accounts can never open it.
     "ADMIN_LOGINS": "draivenet",
     // Public id of the "Heatgrid dev" GitHub OAuth app. The secret is set in Cloudflare as GITHUB_CLIENT_SECRET.
     "GITHUB_CLIENT_ID": "Ov23li5gmEuwBxsO5wxh"
