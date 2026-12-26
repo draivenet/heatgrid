@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { score, trend, assignTiers, trust, decay, DAY, isSpike, gpiFromPoints } from '../src/gpi.js';
+import { score, trend, pickGems, assignTiers, trust, decay, DAY, isSpike, gpiFromPoints } from '../src/gpi.js';
 
 const now = Date.UTC(2026, 11, 12, 12);
 let id = 0;
@@ -86,4 +86,16 @@ test('trending counts only the last 3 days, with the same trust rules', () => {
   assert.equal(trend([fresh, old], { now }), trend([fresh], { now }));
   assert.equal(trend([old], { now }), 0);
   assert.equal(trend([ev('upvote', { user_id: 7 })], { now, maker: { userIds: new Set([7]) } }), 0);
+});
+
+test('gems are little-seen apps, change daily, and prefer unknown ones', () => {
+  const apps = Array.from({ length: 40 }, (_, i) => ({ slug: `app${i}`, host: `app${i}.dev`, visitors: i < 30 ? 0 : 50, tier: 1 }));
+  const a = pickGems(apps, now);
+  assert.equal(a.length, 3);
+  assert.ok(a.every((s) => Number(s.slice(3)) < 30));
+  assert.deepEqual(pickGems(apps, now + 3600000), a);
+  const week = new Set(Array.from({ length: 7 }, (_, d) => pickGems(apps, now + d * DAY)).flat());
+  assert.ok(week.size > 9);
+  assert.ok(pickGems([{ slug: 'suno', host: 'suno.com' }, { slug: 'poe', host: 'poe.com' }, { slug: 'x', host: 'www.suno.com' }, { slug: 'tiny', host: 'tiny.dev' }], now).includes('tiny'));
+  assert.deepEqual(pickGems([], now), []);
 });

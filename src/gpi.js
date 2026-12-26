@@ -172,3 +172,21 @@ export function isSpike(lastHourNew, hourlyHistory) {
   const sd = Math.sqrt(hourlyHistory.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
   return lastHourNew >= 20 && lastHourNew > mean + 4 * sd;
 }
+
+// Undiscovered gems: a few apps that fewer people have opened than most, a new set each day.
+// Being picked adds no points and changes no rank. Apps that are famous already only fill empty spots.
+export const GEMS = 3;
+const FAMOUS = new Set(['lovable.dev', 'bolt.new', 'v0.app', 'cursor.com', 'replit.com', 'windsurf.com', 'devin.ai', 'perplexity.ai', 'elevenlabs.io', 'suno.com',
+  'runwayml.com', 'runway.com', 'gamma.app', 'krea.ai', 'ideogram.ai', 'pika.art', 'heygen.com', 'descript.com', 'otter.ai', 'granola.ai', 'napkin.ai', 'warp.dev',
+  'phind.com', 'character.ai', 'poe.com', 'jasper.ai']);
+// projects: [{ slug, host, visitors, tier }]
+export function pickGems(projects, now = Date.now()) {
+  const seen = projects.map((p) => p.visitors || 0).sort((a, b) => a - b);
+  const median = seen[Math.floor((seen.length - 1) / 2)] || 0;
+  const day = Math.floor(now / DAY);
+  // FNV-1a, so each day shuffles the apps differently but every visitor sees the same set.
+  const order = (slug) => { let h = 2166136261; for (const c of `${day}|${slug}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 15; return Math.imul(h, 2246822519) >>> 0; };
+  const famous = (p) => FAMOUS.has(String(p.host || '').replace(/^www\./, ''));
+  return projects.filter((p) => (p.visitors || 0) <= median && (p.tier || 1) <= 2)
+    .sort((a, b) => famous(a) - famous(b) || order(a.slug) - order(b.slug)).slice(0, GEMS).map((p) => p.slug);
+}
