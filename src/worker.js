@@ -8,6 +8,7 @@ import {
 } from './seo.js';
 import { reviewSite, CATEGORIES } from './review.js';
 import { finderStep, finderMode, setFinderMode, MODES, DAILY_FINDS } from './finder.js';
+import { asksFirst } from './consent.js';
 import { activity, RANGES } from './activity.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
 import { picture, readParts } from './picture.js';
@@ -216,6 +217,8 @@ async function configData(ctx) {
     hostNiche: ctx.niche,
     rootDomain: env.ROOT_DOMAIN || null,
     human: ctx.human,
+    // Google Analytics, and whether this visitor must agree before it loads.
+    analytics: env.GA_ID ? { id: env.GA_ID, ask: asksFirst(ctx.req.cf?.country) } : null,
   };
 }
 
@@ -1344,7 +1347,7 @@ export default {
       else if (path in SHELLS) res = await withSsr(ctx, { niche: SHELLS[path] ? ctx.niche || '_all' : null });
       else if (path === '/methodology' && !LOCAL) res = Response.redirect(`${url.origin}/about`, 301);
       else if (path === '/methodology') res = await withSsr(ctx, { title: `How the ranking works · ${env.BRAND_NAME || 'Comuna'}`, description: 'How Comuna ranks local businesses from genuine engagement.', head: `<link rel="canonical" href="${url.origin}/methodology">`, body: methodologyHtml(env.BRAND_NAME || 'Comuna') });
-      else if (path === '/privacy') res = await withSsr(ctx, { title: `Privacy · ${env.BRAND_NAME || 'Comuna'}`, description: 'What Comuna stores about you, why, and for how long.', head: `<link rel="canonical" href="${url.origin}/privacy">`, body: privacyHtml(env.BRAND_NAME || 'Comuna', env.CONTACT_EMAIL) });
+      else if (path === '/privacy') res = await withSsr(ctx, { title: `Privacy · ${env.BRAND_NAME || 'Comuna'}`, description: 'What Comuna stores about you, why, and for how long.', head: `<link rel="canonical" href="${url.origin}/privacy">`, body: privacyHtml(env.BRAND_NAME || 'Comuna', env.CONTACT_EMAIL, !!env.GA_ID) });
       else if (path === '/about') res = await withSsr(ctx, { title: `How the Genuine Popularity Index works · ${env.BRAND_NAME || 'Comuna'}`, description: 'Comuna is the home for indie apps built with AI. How each app is ranked by real people, and why placement is never for sale.', head: `<link rel="canonical" href="${url.origin}/about">`, body: '<article class="ssr prose"><h1>How the Genuine Popularity Index works</h1><p>Comuna is the home for indie apps built with AI.</p><p>Every project gets a score each hour from real people visiting, sharing, saving and coming back. Rank decides tile size, and size is never for sale.</p></article>' });
       else if ((m = path.match(/^\/([a-z0-9-]+)\/?$/)) && LOCAL && CITIES[m[1]]) res = await cityPage(ctx, m[1]);
       else if ((m = path.match(/^\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/)) && CITIES[m[1]] && CATS[m[2]]) res = await categoryPage(ctx, m[1], m[2]);

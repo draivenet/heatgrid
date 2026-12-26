@@ -75,6 +75,12 @@ Cloudflare's free plan allows, per day and for all projects in the account toget
 
 It covers app pages only. Visits to every page, with countries and devices, are in Cloudflare Web Analytics. Cloudflare adds that script to the pages itself, and its reports never reach the Worker.
 
+### Google Analytics
+
+Set `GA_ID` in `wrangler.jsonc` to turn it on (`public/ga.js`). Visitors in Europe are asked first (`src/consent.js`), and nothing from Google Analytics loads until they agree. Everyone can switch it off on `/privacy`. Admins aren't counted.
+
+It sends page views, `app_open`, `visit_click`, `upvote`, `save`, `share` and `app_submit`, without share codes or anything about the account. Keep Enhanced measurement off in the property: the site sends its own page views, so they would count twice, and its link tracking would send share codes to Google.
+
 ### Badges, share pictures and history
 
 - **Badge:** a fixed "Find us on Comuna" image with the app's symbol, one ready-made file per symbol and color (`/b/wa-fun.svg`). Cloudflare serves static files free and without a limit, so badges on busy sites never use up the 100,000 Worker requests a day. It is optional, carries no keywords and links with `rel="nofollow"`, as Google asks for widget links. Keep old badge addresses working: they are pasted on other people's sites.

@@ -209,7 +209,12 @@ const SIGNAL_ROWS = [
   ['upvote', 'Upvotes (signed in)'], ['save', 'Saves (signed in)'],
 ];
 
-export function privacyHtml(brand, contact) {
+const GA_PRIVACY = (brand) => `
+<h2>Google Analytics</h2>
+<p>We use Google Analytics to see how people find and use ${esc(brand)}. In Europe it starts only if you allow it. It sets cookies named _ga, which last up to 13 months, and tells Google which pages you open, the site you came from, your rough location, your browser and device, and when you open, visit, upvote, save, share or submit an app. We never send your name, email address or account. Its advertising features are off. Google explains <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">how it uses this data</a>.</p>
+<p id="ga-choice"></p>`;
+
+export function privacyHtml(brand, contact, ga = false) {
   return `<article class="ssr prose"><h1>Privacy</h1>
 <p class="lead">${esc(brand)} keeps as little as it needs to run sign-in and an honest ranking. There are no ads, and we never sell your data.</p>
 <h2>When you sign in</h2>
@@ -218,8 +223,8 @@ export function privacyHtml(brand, contact) {
 <p>We use this only to sign you in, to connect you to the apps you list, save and vote for, and to tell real accounts from fake ones. We never see your password.</p>
 <h2>When you use the site</h2>
 <ul><li>We record opens, clicks, shares, votes and saves on each app, with a random visitor ID, a scrambled form of your internet address, your network provider's number and the site you came from. This stops people from inflating a ranking.</li>
-<li>We use only the cookies the site needs: the visitor ID, your sign-in, and a note that you passed the human check. Sign-in lasts 30 days.</li>
-<li>Cloudflare Web Analytics counts page visits for us: the page, the site you came from, your country, and your browser and device type. It uses no cookies and doesn't follow you to other sites.</li></ul>
+<li>${ga ? 'The site needs three cookies' : 'We use only the cookies the site needs'}: the visitor ID, your sign-in, and a note that you passed the human check. Sign-in lasts 30 days.</li>
+<li>Cloudflare Web Analytics counts page visits for us: the page, the site you came from, your country, and your browser and device type. It uses no cookies and doesn't follow you to other sites.</li></ul>${ga ? GA_PRIVACY(brand) : ''}
 <h2>If we added your app</h2>
 <p>Some apps are listed from public information: the app's own page, and the public GitHub project that links to it. We keep the addresses of both and never write to makers. If an app is yours, its page here has buttons to claim it or remove it.${contact ? ` You can also write to <a href="mailto:${esc(contact)}">${esc(contact)}</a>.` : ''}</p>
 <h2>Who helps run it</h2>
