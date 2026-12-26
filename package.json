@@ -3,12 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler d1 migrations apply DB --local && wrangler dev",
+    "build": "node scripts/build-images.js",
+    "dev": "npm run build && wrangler d1 migrations apply DB --local && wrangler dev",
     "test": "node --test test/*.test.js",
-    "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "deploy": "npm run build && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "seed:local": "wrangler d1 execute DB --local --file scripts/demo-seed.sql"
   },
   "devDependencies": {
+    "@fontsource/figtree": "^5.3.1",
+    "@resvg/resvg-js": "^2.6.2",
+    "opentype.js": "^1.3.4",
     "wrangler": "4.172.1"
   },
   "dependencies": {

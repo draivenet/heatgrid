@@ -1,3 +1,4 @@
+import { catColor, pickSymbol } from './look.js';
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = $('#app');
@@ -67,26 +68,10 @@ function markTab() {
 
 // ---------- tiles ----------
 // Color says what kind of app it is; size says how much engagement it earned.
-const CAT_COLORS = { Productivity: '#0a4a35', 'Dev tools': '#0b7f56', Design: '#0d6e74', Writing: '#43206f', Finance: '#566b12', Health: '#2a7d2e', Fun: '#e0115f', Other: '#333436' };
-const catColor = (c) => CAT_COLORS[c] || CAT_COLORS.Other;
 const pathFor = (p) => esc(p.path || '/p/' + p.slug);
 const iconImg = (p) => (p.icon ? `<img src="${esc(p.icon)}" alt="" loading="lazy" onerror="this.remove()">` : '');
 
-// One- or two-letter symbols. When two apps want the same one, the later takes its next free letter, as elements do (Mg, Mn).
-function symbolsFor(list) {
-  const out = new Map(), used = new Set();
-  const cap = (a) => a.charAt(0).toUpperCase() + a.slice(1).toLowerCase();
-  for (const p of [...list].sort((a, b) => a.slug.localeCompare(b.slug))) {
-    const ch = [...String(p.name).replace(/[^\p{L}\p{N}]/gu, '')];
-    const options = ch.slice(1).map((c) => cap(ch[0] + c));
-    const pick = options.find((o) => !used.has(o)) || options[0] || cap(ch[0] || '?');
-    used.add(pick);
-    out.set(p.slug, pick);
-  }
-  return out;
-}
-let SYM = new Map();
-const symbol = (p) => esc(SYM.get(p.slug) || symbolsFor([p]).get(p.slug));
+const symbol = (p) => esc(p.symbol || pickSymbol(p.name));
 
 const addBar = (n) => `<button class="launch open" type="button" data-add><i>+</i><div><b>Your app</b><span>${n ? 'List it free.' : 'No launches in the last 72 hours. List yours free.'}</span></div></button>`;
 const bar = (p, note) => `<a class="launch" style="background:${catColor(p.category)}" href="${pathFor(p)}" data-nav><i>${symbol(p)}</i><div><b>${esc(p.name)}</b><span>${note ? `${esc(note)}. ` : ''}${esc(p.tagline || '')}</span></div></a>`;
@@ -219,12 +204,11 @@ const SORTS = {
   az: ['A to Z', (a, b) => a.name.localeCompare(b.name)],
 };
 const filter = { cat: '', q: '', sort: 'top' };
-// Fix up a fresh copy of the grid data and give every app its symbol.
+// Fix up a fresh copy of the grid data.
 function prepare(data) {
   const all = [...data.fresh, ...data.grid];
   // Some sites escape their description twice.
   for (const p of all) p.tagline = (p.tagline || '').replace(/&amp;/g, '&');
-  SYM = symbolsFor(all);
   return all;
 }
 const bindAdd = () => app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
@@ -389,7 +373,7 @@ async function viewProfile(slug) {
           ${p.facts.length ? `<ul>${p.facts.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
           ${p.osm ? `<p class="muted">Data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). <a href="https://www.openstreetmap.org/${esc(p.osm)}" target="_blank" rel="noopener">Fix it on OpenStreetMap</a>.</p>` : ''}</div>` : ''}
         ${p.sources.length ? `<p class="muted">Sources: ${p.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="nofollow noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`).join(', ')}</p>` : ''}
-        ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">${p.submitted ? 'Someone submitted this site.' : 'We added this listing from public information.'} Claim it free to manage it${p.kind === 'place' ? ' and keep its details right' : ', get your share link and badge, and count signups'}.</p>
+        ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">${p.submitted ? 'Someone submitted this site.' : 'We added this listing from public information.'} Claim it free to manage it${p.kind === 'place' ? ' and keep its details right' : ', edit it and count signups'}.</p>
           ${p.kind === 'place' && !p.hasWebsite ? '<p class="muted">Claiming places without a website is coming soon.</p>' : '<div class="row"><button class="btn" type="button" id="claim">Claim this listing</button></div>'}</div>` : ''}
         ${place ? `<div class="box" id="findus"><h3>Find us on Comuna</h3><p class="muted">Own or work at ${esc(p.name)}? Put this link or QR code on your door, menu or receipts. People who arrive through it count toward your rank, within the same limits as everyone else.</p>
           <div class="row"><button class="btn" type="button" id="getfind">Get the link and QR code</button></div></div>` : ''}
@@ -476,15 +460,18 @@ function shareBox(p, s) {
     <div class="row"><a class="btn ghost" href="https://twitter.com/intent/tweet?text=${text}&url=${u}" target="_blank" rel="noopener">Post on X</a>
       <a class="btn ghost" href="https://www.linkedin.com/sharing/share-offsite/?url=${u}" target="_blank" rel="noopener">LinkedIn</a>
       <a class="btn ghost" href="https://www.reddit.com/submit?url=${u}&title=${text}" target="_blank" rel="noopener">Reddit</a></div>
-    <p class="muted">${s.isMaker ? 'New visitors who arrive through your link and stick around count double.' : 'People who arrive through links you share count extra for this project.'}</p></div>`;
+    <p class="muted">${s.isMaker ? 'New visitors who arrive through your link and stick around count double.' : 'People who arrive through links you share count extra for this project.'}</p></div>
+    ${p.picture ? `<div class="box"><h3>Share picture</h3><p class="muted">Ready to post. It also shows up by itself when you share the link.</p>
+      <img class="pic" src="${esc(p.picture)}" alt="${esc(p.name)} on Comuna" width="1200" height="630" loading="lazy">
+      <div class="row"><a class="btn" href="${esc(p.picture)}" download="${esc(p.slug)}-comuna.png">Download picture</a></div></div>
+    <div class="box"><h3>Badge for your website</h3><p class="muted">Is this your app? Add the badge if you like. It's optional and doesn't change your rank.</p>
+      <p><img src="${esc(p.badge.image)}" alt="Find us on Comuna" width="150" height="50" loading="lazy"></p>
+      <textarea readonly aria-label="Badge code">${esc(p.badge.code)}</textarea><div class="row"><button class="btn" type="button" data-copy="${esc(p.badge.code)}">Copy badge code</button></div></div>` : ''}`;
 }
 
 function makerBox(p, s) {
-  const badge = `<a href="${location.origin}/p/${p.slug}"><img src="${location.origin}/badge/${p.slug}.svg" alt="${esc(p.name)} on Comuna"></a>`;
   const hook = `curl -X POST ${location.origin}/api/hook/${p.slug} \\\n  -H "X-Heatgrid-Secret: ${p.webhookSecret}" \\\n  -H "content-type: application/json" \\\n  -d '{"id":"<your user id>"}'`;
   return `${shareBox(p, s)}
-    <div class="box"><h3>Live rank badge</h3><p><img src="/badge/${esc(p.slug)}.svg" alt="badge preview"></p>
-      <textarea readonly aria-label="Badge code">${esc(badge)}</textarea><div class="row"><button class="btn" type="button" data-copy="${esc(badge)}">Copy badge code</button></div></div>
     <div class="box"><h3>Count confirmed signups</h3><p class="muted">Call this from your backend when someone who came from Comuna signs up or buys. Each one adds 8 points.</p>
       <pre>${esc(hook)}</pre><div class="row"><button class="btn" type="button" data-copy="${esc(hook)}">Copy</button></div></div>
     <form class="box" id="edit"><h3>Edit listing</h3>
@@ -504,7 +491,7 @@ function bindCopy(root) {
 async function viewMe() {
   if (!ME.user) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Sign in to see your projects</h2>${CFG.signIn ? '<button class="btn" id="si2" type="button">Sign in with GitHub</button>' : ''}</div>`; const s = $('#si2'); if (s) s.onclick = () => signIn('/me'); return; }
   document.title = 'My apps · Comuna';
-  app.innerHTML = `<section class="hero"><h1>My apps</h1><p>Share each app's link to grow its tile. Open an app to get its badge and signup webhook.</p></section>
+  app.innerHTML = `<section class="hero"><h1>My apps</h1><p>Share each app's link to grow its tile. Open an app to get its picture, badge and signup webhook.</p></section>
     ${ME.projects.length ? `<div class="lane">${ME.projects.map((p) => (p.status === 'live' ? bar(p) : `<div class="box"><h3>${esc(p.name)}</h3><p class="muted">${p.status === 'pending' ? 'Waiting for a quick look before it goes live.' : 'Not on the grid.'}</p></div>`)).join('')}</div>` : '<div class="empty"><h2>No apps yet</h2><button class="btn em" type="button" data-add>List your app free</button></div>'}`;
   app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
 }
