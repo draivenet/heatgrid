@@ -190,3 +190,7 @@ ol.placelist h3{margin:14px 0 2px}ol.placelist p{margin:2px 0}
 #tip{position:absolute;top:0;pointer-events:none;background:var(--card);border:2px solid var(--line);padding:4px 10px;line-height:1.25;white-space:nowrap}#tip b{display:block;font-size:18px}#tip span{font-size:13px}
 .activity details,.activity .scroll{overflow-x:auto}.activity summary{min-height:44px;display:list-item;padding:10px 0;cursor:pointer;font-weight:600}
 .activity td+td,.activity th+th{text-align:right;font-variant-numeric:tabular-nums}
+/* cookie question */
+#consent{position:fixed;left:16px;bottom:16px;z-index:9;max-width:400px;background:var(--card);border:2px solid var(--line);padding:14px 16px;font-size:15px;line-height:1.4;box-shadow:0 10px 30px #0004}
+#consent p{margin:0 0 10px}#consent div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-width:900px){#consent{left:8px;right:8px;max-width:none;bottom:calc(74px + env(safe-area-inset-bottom));padding:10px 12px;font-size:14px}#consent p{margin-bottom:8px}}

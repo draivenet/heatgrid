@@ -561,6 +561,7 @@ async function viewProfile(slug) {
     const on = btn.getAttribute('aria-pressed') !== 'true';
     try {
       await api(`/api/vote/${slug}`, { method: 'POST', body: { type, on, via } });
+      if (on) ga?.event(type, { app: slug });
       btn.setAttribute('aria-pressed', on);
       btn.textContent = type === 'save' ? (on ? 'Saved' : 'Save') : (on ? 'Upvoted' : 'Upvote');
       toast(on ? 'Counted. The grid updates every hour.' : 'Removed');
@@ -849,6 +850,7 @@ $('#subf').onsubmit = async (e) => {
   try {
     const r = await api('/api/submit', { method: 'POST', body: { url, niche: location.pathname.startsWith('/n/') ? location.pathname.split('/')[2] : undefined } });
     $('#submit').close();
+    ga?.event('app_submit', { result: r.pending ? 'waiting' : 'listed' });
     if (r.pending) { ME = await api('/api/me'); renderNav(); return toast(`Thanks! ${r.name} needs a quick look from us before it goes live.`); }
     ME = await api('/api/me');
     renderNav();
@@ -896,6 +898,7 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('popstate', route);
 
+let ga = null; // Google Analytics, once ga.js has loaded
 let firstRoute = true;
 async function route() {
   const p = location.pathname;
@@ -910,7 +913,7 @@ async function route() {
     const seg = p.split('/').filter(Boolean);
     const isCity = seg[0] && CFG.cities[seg[0]];
     // Server-rendered pages: keep the server's content; reload when reached in-app.
-    if (p === '/methodology' || p === '/privacy' || (isCity && seg.length === 1)) { if (!initial) location.reload(); return; }
+    if (p === '/methodology' || p === '/privacy' || (isCity && seg.length === 1)) { if (!initial) { ga = null; location.reload(); } return; }
     if (p === '/about') { viewAbout(); return; }
     if (isCity && seg.length === 3) await viewProfile(seg[2]);
     else if (isCity && seg.length === 2) await viewCategory(seg[0], seg[1]);
@@ -928,7 +931,7 @@ async function route() {
     else await viewGrid(CFG.hostNiche);
   } catch (e) {
     app.innerHTML = `<p>Something went wrong: ${esc(e.message)}</p>`;
-  }
+  } finally { ga?.page(); }
 }
 
 (async () => {
@@ -936,6 +939,8 @@ async function route() {
   humanOk = !!CFG.human;
   renderNav();
   await route();
+  // Admins aren't counted, so their own visits don't blur the numbers.
+  if (CFG.analytics && !ME.user?.isAdmin) import('./ga.js').then((m) => { ga = m.start(CFG.analytics); ga.page(); }).catch(() => {});
   const params = new URLSearchParams(location.search);
   if (params.get('submit') === '1' && ME.user) {
     openSubmit();
