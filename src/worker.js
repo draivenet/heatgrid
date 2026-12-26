@@ -942,12 +942,15 @@ async function categoryPage(ctx, city, cat) {
 // Signed-in pages carry the person's own data, so browsers must not keep them. The rest are checked again on every visit.
 const pageHeaders = (ctx) => ({ 'content-type': 'text/html; charset=utf-8', 'cache-control': ctx.user ? 'private, no-store' : 'private, no-cache' });
 
+// What link previews say for pages without their own words. index.html has the same two.
+const HOME_TITLE = 'Comuna · the periodic table of AI-built apps';
+const HOME_DESC = 'The home for indie apps built with AI. Listing is free, and real engagement, not money, decides how big each tile is.';
 async function withSsr(ctx, { title, description, head = '', body, niche, status = 200 }) {
   const [page, boot] = await Promise.all([ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url))), bootTag(ctx, { niche })]);
   return new HTMLRewriter()
     .on('title', { element(e) { if (title) e.setInnerContent(title); } })
     .on('meta[name="description"]', { element(e) { if (description) e.setAttribute('content', description); } })
-    .on('head', { element(e) { e.append(head, { html: true }); } })
+    .on('head', { element(e) { e.append(`<meta property="og:site_name" content="Comuna"><meta property="og:title" content="${esc(title || HOME_TITLE)}"><meta property="og:description" content="${esc(description || HOME_DESC)}"><meta name="twitter:card" content="summary">${head}`, { html: true }); } })
     .on('main#app', { element(e) { if (body) e.setInnerContent(body, { html: true }); } })
     .on('body', { element(e) { e.append(boot, { html: true }); } })
     .transform(new Response(page.body, { status, headers: pageHeaders(ctx) }));
@@ -969,8 +972,8 @@ async function listPage(ctx, nicheSlug) {
       `SELECT * FROM projects WHERE status = 'live' ${n ? 'AND niche = ?' : "AND kind != 'place' AND niche IS NULL"} ORDER BY (rank IS NULL), rank, created_at DESC LIMIT 200`
     ).bind(...(n ? [n.slug] : [])).all()).results.map((p) => ({ ...p, path: `/p/${p.slug}` }));
     const opts = {
-      title: n ? n.name : 'The periodic table of AI-built apps', intro: n ? (n.intro || n.description) : 'Every AI-built app listed here holds a tile; real engagement decides its size.',
-      items, origin: ctx.url.origin, brand, path: n ? `/n/${n.slug}` : '/', updatedAt: updatedAt || undefined, noun: n ? 'entries' : 'AI-built apps',
+      title: n ? n.name : 'The periodic table of AI-built apps', intro: n ? (n.intro || n.description) : HOME_DESC,
+      items, origin: ctx.url.origin, brand, path: n ? `/n/${n.slug}` : '/', updatedAt: updatedAt || undefined, noun: n ? 'entries' : 'apps',
     };
     return { description: opts.intro, head: listHead(opts), body: listHtml(opts) };
   }, 3600000);
@@ -1342,7 +1345,7 @@ export default {
       else if (path === '/methodology' && !LOCAL) res = Response.redirect(`${url.origin}/about`, 301);
       else if (path === '/methodology') res = await withSsr(ctx, { title: `How the ranking works · ${env.BRAND_NAME || 'Comuna'}`, description: 'How Comuna ranks local businesses from genuine engagement.', head: `<link rel="canonical" href="${url.origin}/methodology">`, body: methodologyHtml(env.BRAND_NAME || 'Comuna') });
       else if (path === '/privacy') res = await withSsr(ctx, { title: `Privacy · ${env.BRAND_NAME || 'Comuna'}`, description: 'What Comuna stores about you, why, and for how long.', head: `<link rel="canonical" href="${url.origin}/privacy">`, body: privacyHtml(env.BRAND_NAME || 'Comuna', env.CONTACT_EMAIL) });
-      else if (path === '/about') res = await withSsr(ctx, { title: `How the Genuine Popularity Index works · ${env.BRAND_NAME || 'Comuna'}`, head: `<link rel="canonical" href="${url.origin}/about">`, body: '<article class="ssr prose"><h1>How the Genuine Popularity Index works</h1><p>Every project gets a score each hour from real people visiting, sharing, saving and coming back. Rank decides tile size, and size is never for sale.</p></article>' });
+      else if (path === '/about') res = await withSsr(ctx, { title: `How the Genuine Popularity Index works · ${env.BRAND_NAME || 'Comuna'}`, description: 'Comuna is the home for indie apps built with AI. How each app is ranked by real people, and why placement is never for sale.', head: `<link rel="canonical" href="${url.origin}/about">`, body: '<article class="ssr prose"><h1>How the Genuine Popularity Index works</h1><p>Comuna is the home for indie apps built with AI. While the grid is young, it also shows some well-known AI tools, which were not necessarily made with AI.</p><p>Every project gets a score each hour from real people visiting, sharing, saving and coming back. Rank decides tile size, and size is never for sale.</p></article>' });
       else if ((m = path.match(/^\/([a-z0-9-]+)\/?$/)) && LOCAL && CITIES[m[1]]) res = await cityPage(ctx, m[1]);
       else if ((m = path.match(/^\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/)) && CITIES[m[1]] && CATS[m[2]]) res = await categoryPage(ctx, m[1], m[2]);
       else if ((m = path.match(/^\/([a-z0-9-]+)\/([a-z0-9-]+)\/([a-z0-9-]+)\/?$/)) && CITIES[m[1]] && CATS[m[2]]) {

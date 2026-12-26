@@ -54,7 +54,7 @@ export function projectHtml(p, { brand, total, path, nicheName, cityName, cat, n
   const place = p.kind === 'place';
   const rankLine = p.rank
     ? `${p.name} is ranked #${p.rank} of ${total} in ${nicheName || brand} on ${brand}, with a Genuine Popularity Index of ${p.gpi}, as of ${isoDate(p.scored_at || Date.now())}.`
-    : `${p.name} is listed in ${nicheName || brand} on ${brand}.`;
+    : `${p.name} is new on ${brand} and not ranked yet.${p.gpi > 0 ? ` Its Genuine Popularity Index so far is ${p.gpi}, as of ${isoDate(p.scored_at || Date.now())}.` : ''}`;
   const hours = hoursText(p.hours);
   const back = path.split('/').slice(0, -1).join('/') || '/';
   return `<article class="ssr">
@@ -62,7 +62,7 @@ export function projectHtml(p, { brand, total, path, nicheName, cityName, cat, n
 ${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}
 ${place ? `<h2>About</h2><p>${esc(placeSummary(p, { cat, cityName }))}</p>` : ''}
 <h2>Why it ranks here</h2>
-<p>${esc(place && noun ? rankReason(p, { total, noun, asOf: p.scored_at }) : rankLine)} Rankings come from what real people do: calling, asking for directions, sharing, saving and coming back. Placement is never sold.</p>
+<p>${esc(place && noun ? rankReason(p, { total, noun, asOf: p.scored_at }) : rankLine)} Rankings come from what real people do: ${place ? 'calling, asking for directions, ' : 'visiting, '}sharing, saving and coming back. Placement is never sold.</p>
 ${leads.length ? `<ul>${leads.map((l) => `<li><strong>${esc(l.text)}</strong></li>`).join('')}</ul>` : ''}
 ${place ? activityTable(p) : ''}
 <h2>Details</h2>
@@ -99,11 +99,12 @@ function activityTable(p) {
 }
 
 const faqApps = (brand) => [
+  [`Which apps belong on ${brand}?`, `${brand} is the home for indie apps built with AI: apps made by one person or a small team, with AI doing some or all of the coding. While the grid is young, it also shows some well-known AI tools added from public information. Being listed does not mean those were made with AI.`],
   ['How is this grid ranked?', `${brand} ranks every app by its Genuine Popularity Index: real people visiting, sharing, saving and coming back over the last 30 days, weighted by how genuine each person looks. Tile size follows rank, and placement cannot be bought.`],
   ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days.'],
   ['How do I list my app?', `Paste its website address. Listing is free. Some apps were added by ${brand} from public information and are marked as not yet claimed; their makers can claim or remove them.`],
 ];
-const faq = (brand, noun, cityName) => (noun === 'AI-built apps' ? faqApps(brand) : [
+const faq = (brand, noun, cityName) => (noun === 'apps' ? faqApps(brand) : [
   [`How are these ${noun} ranked?`, `${brand} ranks each place by its Genuine Popularity Index: what real people did in the last 30 days, such as calling, asking for directions, opening the menu, sharing, saving and coming back. Each action is weighted by how genuine the person looks, and placement cannot be bought.`],
   ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days, so the list shows what is popular now.'],
   ['Where does the information come from?', `Names, addresses, hours and other facts come from OpenStreetMap and other public sources, linked on each page. ${brand} does not publish reviews or star ratings.`],
@@ -113,18 +114,21 @@ const faq = (brand, noun, cityName) => (noun === 'AI-built apps' ? faqApps(brand
 export function listHtml({ title, intro, items, brand, updatedAt, noun, cityName, cityPath, cat }) {
   const asOf = updatedAt || Date.now();
   const total = items.length;
+  // New listings have no rank until they leave the launch lane, so a rank is out of the ranked ones only.
+  const rankedTotal = items.reduce((m, p) => Math.max(m, p.rank || 0), 0);
   const totals = totalsText(items);
+  const these = noun === 'apps' ? 'app' : 'place';
   const leads = leaders(items, { noun: noun || 'entries', cityName, asOf });
   const ranked = items.filter((p) => p.gpi > 0).length;
   return `<article class="ssr">
 <h1>${esc(title)}</h1>
 ${intro ? `<p>${esc(intro)}</p>` : ''}
-<p>${total} ${esc(noun || 'entries')} listed, ${ranked} with recorded activity. Ranked by Genuine Popularity Index as of ${esc(isoDate(asOf))}. ${totals ? `In the last 30 days, ${esc(brand)} recorded ${esc(totals)} across these places.` : `No activity has been recorded yet in the last 30 days, so every place starts equal.`}</p>
+<p>${total} ${esc(noun || 'entries')} listed, ${ranked} with recorded activity. Ranked by Genuine Popularity Index as of ${esc(isoDate(asOf))}. ${totals ? `In the last 30 days, ${esc(brand)} recorded ${esc(totals)} across these ${these}s.` : `No activity has been recorded yet in the last 30 days, so every ${these} starts equal.`}</p>
 ${leads.length ? `<h2>Leaders right now</h2><ul>${leads.map((l) => `<li>${esc(l.text)}: <a href="${esc(l.p.path)}">${esc(l.p.name)}</a></li>`).join('')}</ul>` : ''}
 <h2>The list</h2>
 <ol class="placelist">${items.map((p) => `<li><h3><a href="${esc(p.path)}">${esc(p.name)}</a>${p.neighborhood ? ` <small>${esc(p.neighborhood)}</small>` : ''}</h3>
 <p>${esc(p.kind === 'place' ? placeSummary(p, { cat, cityName }) : p.tagline || '')}</p>
-<p class="muted">${esc(p.kind === 'place' ? rankReason(p, { total, noun: noun || 'entries', asOf }) : p.gpi > 0 ? `Ranked #${p.rank} of ${total} with a Genuine Popularity Index of ${p.gpi}.` : 'No genuine engagement recorded yet; listed alphabetically after ranked entries.')}</p></li>`).join('')}</ol>
+<p class="muted">${esc(p.kind === 'place' ? rankReason(p, { total: rankedTotal, noun: noun || 'entries', asOf }) : !p.rank ? `New, not ranked yet.${p.gpi > 0 ? ` Genuine Popularity Index so far: ${p.gpi}.` : ''}` : p.gpi > 0 ? `Ranked #${p.rank} of ${rankedTotal} with a Genuine Popularity Index of ${p.gpi}.` : 'No genuine engagement recorded yet; listed alphabetically after ranked entries.')}</p></li>`).join('')}</ol>
 <h2>Frequently asked questions</h2>
 ${faq(brand, noun || 'entries', cityName).map(([q, a]) => `<h3>${esc(q)}</h3><p>${esc(a)}</p>`).join('')}
 ${items.some((p) => p.osm) ? `<p class="muted">${OSM_NOTE}</p>` : ''}
@@ -276,11 +280,11 @@ Place data © OpenStreetMap contributors, available under the Open Database Lice
 ` : '';
   return `# ${brand}
 
-> ${brand} is the free front page for AI-built and vibe-coded apps. Every app holds a tile on the grid, and real engagement (people visiting, sharing, saving and coming back over the last 30 days) decides how big it is. Recalculated hourly. Placement is never sold.
+> ${brand} is the home for indie apps built with AI. While the grid is young, it also shows some well-known AI tools, which were not necessarily made with AI. Every app holds a tile on the grid, and real engagement (people visiting, sharing, saving and coming back over the last 30 days) decides how big it is. Recalculated hourly. Placement is never sold.
 
 Each app has a stable page at ${origin}/p/<slug> with its description, rank and schema.org data. Apps marked "not yet claimed" were added from public information and can be claimed by their makers.
 
-## The AI-app grid
+## The grid
 
 - [Main grid](${origin}/)
 - [How the Genuine Popularity Index works](${origin}/about)
@@ -292,7 +296,7 @@ ${local}`;
 const NOUNS = {
   call: ['call', 'calls'], directions: ['direction request', 'direction requests'], website: ['website or map tap', 'website or map taps'],
   menu: ['menu view', 'menu views'], open: ['first-time visitor', 'first-time visitors'], return: ['return visit', 'return visits'],
-  share: ["visitor from the business's own link", "visitors from the business's own link"], reshare: ['visitor from a shared link', 'visitors from shared links'],
+  share: ["visitor from the owner's own link", "visitors from the owner's own link"], reshare: ['visitor from a shared link', 'visitors from shared links'],
   upvote: ['upvote', 'upvotes'], save: ['save', 'saves'],
 };
 export const ACTIVITY_ORDER = ['call', 'directions', 'menu', 'website', 'save', 'upvote', 'return', 'open', 'share', 'reshare'];
@@ -318,6 +322,7 @@ export function countsText(counts, max = 4) {
 export function rankReason(p, { total, noun, asOf }) {
   const a = activityOf(p);
   const what = countsText(a.counts);
+  if (!p.rank && p.gpi > 0) return `New, not ranked yet. Genuine Popularity Index so far: ${p.gpi}.`;
   if (!p.gpi || !what) return `No activity recorded in the 30 days to ${isoDate(asOf || Date.now())}, so it has not earned a rank yet. Unranked places are listed alphabetically.`;
   return `Ranked #${p.rank} of ${total} ${noun} with a Genuine Popularity Index of ${p.gpi}: ${what} in the 30 days to ${isoDate(asOf || Date.now())}${a.people ? `, from ${a.people} ${a.people === 1 ? 'person' : 'different people'}` : ''}.`;
 }
@@ -345,7 +350,7 @@ export function leaders(items, { noun, cityName, asOf }) {
       const c = activityOf(p).counts[k] || 0;
       if (c > n) { best = p; n = c; tie = false; } else if (c === n && c > 0) tie = true;
     }
-    if (best && n > 0 && !tie) out.push({ key: k, p: best, n, text: `Most ${NOUNS[k][1]} among ${noun} in ${cityName}, 30 days to ${isoDate(asOf || Date.now())} (${n})` });
+    if (best && n > 0 && !tie) out.push({ key: k, p: best, n, text: `Most ${NOUNS[k][1]} among ${noun}${cityName ? ` in ${cityName}` : ''}, 30 days to ${isoDate(asOf || Date.now())} (${n})` });
   }
   return out;
 }
