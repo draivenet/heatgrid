@@ -10,8 +10,44 @@ async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', headers: { 'content-type': 'application/json' }, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let data = {};
   try { data = await r.json(); } catch {}
+  // These can change what is on the grid.
+  if (opts.method === 'POST' && /^\/api\/(submit|project|claim|admin)/.test(path)) grids.clear();
   if (!r.ok) { const e = new Error(data.error || `Request failed (${r.status})`); e.status = r.status; e.data = data; throw e; }
   return data;
+}
+
+// ---------- fewer requests ----------
+// Every request to the server counts toward a free daily limit, so the page arrives with its first data inside.
+// Going back can bring up an old copy of the page, from before signing in for example. Then the data is asked for again.
+const BOOT = (() => {
+  if (performance.getEntriesByType('navigation')[0]?.type === 'back_forward') return {};
+  try { return JSON.parse($('#boot').textContent); } catch { return {}; }
+})();
+// The grid changes once an hour, so moving between pages reuses it for a few minutes.
+const grids = new Map();
+const keepGrid = (key, data) => {
+  // Some sites escape their description twice.
+  for (const p of [...data.fresh, ...data.grid]) p.tagline = (p.tagline || '').replace(/&amp;/g, '&');
+  grids.set(key, { data, at: Date.now() });
+  return data;
+};
+async function getGrid(niche = CFG.hostNiche) {
+  const key = niche || '_all';
+  const hit = grids.get(key);
+  if (hit && Date.now() - hit.at < 300000) return hit.data;
+  return keepGrid(key, await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : '')));
+}
+if (BOOT.grid) keepGrid(BOOT.grid.niche, BOOT.grid);
+// An app's details. Asking for them also counts the visit.
+async function getApp(slug) {
+  const p = BOOT.project;
+  delete BOOT.project;
+  const count = (project) => api(`/api/view/${slug}`, { method: 'POST', body: { project } });
+  if (p?.slug === slug) { count(false).catch(() => {}); return p; }
+  try { return (await count(true)).project; } catch (e) {
+    if (e.status) throw e;
+    return api(`/api/project/${slug}`); // a content blocker can stop the counting; the page still has to open
+  }
 }
 
 // ---------- human check (Turnstile) ----------
@@ -278,20 +314,14 @@ function frontLists(list) {
     return (n > 0 && filter.sort === 'top' ? shown.map((p, k) => (k < n ? { ...p, tier: CFG.tiers.find((t) => k < Math.max(1, Math.round(t.upTo * n))).size } : p)) : shown).sort(sort);
   });
 }
-// Fix up a fresh copy of the grid data.
-function prepare(data) {
-  const all = [...data.fresh, ...data.grid];
-  // Some sites escape their description twice.
-  for (const p of all) p.tagline = (p.tagline || '').replace(/&amp;/g, '&');
-  return all;
-}
+const everyApp = (data) => [...data.fresh, ...data.grid];
 const bindAdd = () => app.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
 const sizeLegend = () => `<div class="sizes" aria-label="Tile sizes, most to least engagement">${[...CFG.tiers].sort((a, b) => b.size - a.size).map((t) => `<span><i style="${['', 'width:9px;height:9px', 'width:18px;height:9px', 'width:14px;height:14px', 'width:18px;height:18px', 'width:23px;height:23px'][t.size]}"></i>${esc(t.name)}</span>`).join('')}</div>`;
 
 async function viewTrending() {
   document.title = 'Trending · Comuna';
   const days = CFG.trendDays || 3;
-  const all = prepare(await api('/api/grid')).filter((p) => p.trend > 0).sort((a, b) => b.trend - a.trend);
+  const all = everyApp(await getGrid()).filter((p) => p.trend > 0).sort((a, b) => b.trend - a.trend);
   const n = all.length;
   // Same size steps as the main grid, ranked by recent points only.
   const list = all.map((p, i) => ({ ...p, rank: i + 1, tier: CFG.tiers.find((t) => i < Math.max(1, Math.round(t.upTo * n))).size, note: `#${i + 1} trending in the last ${days} days` }));
@@ -304,8 +334,7 @@ async function viewTrending() {
 
 async function viewNew() {
   document.title = 'New · Comuna';
-  const data = await api('/api/grid');
-  prepare(data);
+  const data = await getGrid();
   const older = [...data.grid].sort(SORTS.new[1]).slice(0, 40);
   const when = (p) => (p.createdAt ? `Listed ${new Date(p.createdAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}` : '');
   app.innerHTML = `<section class="hero"><h1>New</h1><p>The latest apps, newest first.</p></section>
@@ -324,17 +353,16 @@ async function viewSaved() {
     if (b) b.onclick = () => signIn('/saved');
     return;
   }
-  const [{ saved }, grid] = await Promise.all([api('/api/saved'), api('/api/grid')]);
-  prepare(grid);
+  const { saved } = await api('/api/saved');
   app.innerHTML = saved.length ? `${head}<div class="lane" style="margin-top:20px">${saved.map((p) => bar(p)).join('')}</div>`
     : empty('Nothing saved yet', 'Open an app and press Save to keep it here.', '<a class="btn em" href="/" data-nav>Browse apps</a>');
 }
 
 async function viewGrid(niche) {
-  const data = await api('/api/grid' + (niche ? `?niche=${encodeURIComponent(niche)}` : ''));
+  const data = await getGrid(niche);
   const info = niche ? CFG.niches.find((n) => n.slug === niche) : null;
   document.title = info ? `${info.name} · Comuna` : 'Comuna · the periodic table of AI-built apps';
-  const all = prepare(data);
+  const all = everyApp(data);
   const gems = (data.gems || []).map((s) => data.grid.find((p) => p.slug === s)).filter(Boolean);
   // Only offer categories that have something in them.
   const cats = CFG.categories.filter((c) => data.grid.some((p) => p.category === c));
@@ -391,7 +419,7 @@ async function viewGrid(niche) {
 async function viewCategory(city, cat) {
   const n = CFG.niches.find((x) => x.city === city && x.category === cat);
   if (!n) { app.innerHTML = '<div class="empty" style="margin-top:24px"><h2>Not found</h2><a class="btn" href="/">Home</a></div>'; return; }
-  const data = await api(`/api/grid?niche=${encodeURIComponent(n.slug)}`);
+  const data = await getGrid(n.slug);
   const c = CFG.cities[city];
   document.title = `${n.name} · Comuna`;
   const draw = () => {
@@ -415,12 +443,11 @@ async function viewCategory(city, cat) {
 
 async function viewProfile(slug) {
   let p;
-  try { p = await api(`/api/project/${slug}`); } catch (e) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Project not found</h2><a class="btn" href="/" data-nav>Back to the grid</a></div>`; return; }
+  try { p = await getApp(slug); } catch (e) { app.innerHTML = `<div class="empty" style="margin-top:24px"><h2>Project not found</h2><a class="btn" href="/" data-nav>Back to the grid</a></div>`; return; }
   document.title = `${p.name} · Comuna`;
   const params = new URLSearchParams(location.search);
   const ref = params.get('r');
   const via = (() => { try { const h = new URL(document.referrer).hostname.replace(/^www\./, ''); return h && h !== location.hostname ? h : ''; } catch { return ''; } })();
-  api(`/api/view/${slug}`, { method: 'POST', body: {} }).catch(() => {});
   let arrived = false;
   const arrive = () => { if (arrived || !ref) return; arrived = true; api(`/api/arrive/${slug}`, { method: 'POST', body: { r: ref, via } }).catch(() => {}); };
   if (ref) setTimeout(arrive, 10000);
@@ -840,7 +867,7 @@ async function route() {
 }
 
 (async () => {
-  [CFG, ME] = await Promise.all([api('/api/config'), api('/api/me')]);
+  [CFG, ME] = await Promise.all([BOOT.config || api('/api/config'), BOOT.me || api('/api/me')]);
   humanOk = !!CFG.human;
   renderNav();
   await route();
