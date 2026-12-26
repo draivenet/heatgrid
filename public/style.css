@@ -132,6 +132,8 @@ h2.sec{margin:16px 0 8px}
 .bars i{display:block;height:10px;background:var(--em)}
 .bars em{font-style:normal;text-align:right}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.row.main .btn:not(.em,.ghost){border-color:var(--line)}
+@media(max-width:760px){.row.main{flex-wrap:nowrap}.row.main .btn{flex:1 1 auto;padding:0 6px}.row.main .host{display:none}}
 .box{border:2px solid var(--line);padding:16px;margin:16px 0;background:var(--card)}
 .box h3{margin:0 0 8px}
 input[type=text],input[type=url],select,textarea{width:100%;min-height:46px;border:2px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px}

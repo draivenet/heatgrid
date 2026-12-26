@@ -41,7 +41,21 @@ const decode = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
   if (e[0] === '#') { const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m; }
   return ENT[e.toLowerCase()] ?? m;
 });
-const clean = (s) => decode(String(s || '')).replace(/\s+/g, ' ').trim();
+// Some sites escape twice ("&amp;amp;"), so decode twice.
+const clean = (s) => decode(decode(String(s || ''))).replace(/\s+/g, ' ').trim();
+
+// Cut long text at the end of a sentence when that keeps most of it, otherwise after a whole word.
+export function shorten(text, max) {
+  const s = String(text || '').trim();
+  if (s.length <= max) return s;
+  const head = s.slice(0, max);
+  const sentence = head.match(/^.*[.!?](?=\s|$)/s)?.[0];
+  // A dot at the very end only ends a sentence when a space follows it in the full text.
+  if (sentence && sentence.length >= max * 0.5 && (sentence.length < max || /\s/.test(s[max]))) return sentence;
+  const room = s.slice(0, max - 1);
+  const word = /\s/.test(s[max - 1]) ? room : room.replace(/\s+\S*$/, '');
+  return `${word.replace(/[\s,;:–—-]+$/, '')}…`;
+}
 
 // A page title is often a slogan. Keep the brand: cut at separators, and when what is left
 // is a long phrase that never names the site, fall back to the site's own name.
