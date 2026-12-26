@@ -6,6 +6,9 @@ import {
 } from './seo.js';
 import { reviewSite, CATEGORIES } from './review.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
+import { picture, readParts } from './picture.js';
+import { badgePath, pickSymbol, symbolOptions } from '../public/look.js';
+import pictureParts from '../gen/picture.bin';
 import qrcode from 'qrcode-generator';
 
 const COLORS = ['#00a86b', '#e8336d', '#1d5c4a', '#3a3a3a', '#008f5b', '#c2185b', '#0f3d2e', '#2e7d5b'];
@@ -213,7 +216,7 @@ async function apiGrid(ctx) {
 function publicProject(p) {
   return {
     slug: p.slug, url: p.url, host: p.host, name: p.name, tagline: p.tagline, description: p.description,
-    icon: p.icon, image: p.image, category: p.category, niche: p.niche, forSale: !!p.for_sale, color: p.color,
+    icon: p.icon, image: p.image, category: p.category, niche: p.niche, forSale: !!p.for_sale, color: p.color, symbol: p.symbol,
     gpi: p.gpi, rank: p.rank, tier: p.tier, createdAt: p.created_at, fresh: isFresh(p),
     isDemo: !!p.is_demo, breakdown: p.breakdown ? JSON.parse(p.breakdown) : null, scoredAt: p.scored_at,
     kind: p.kind || 'site', claimed: p.claimed !== 0, submitted: !!p.submitted, address: p.address, locality: p.locality, region: p.region,
@@ -256,6 +259,11 @@ async function apiProject(ctx, slug) {
   out.city = n?.city || null;
   out.cat = n?.category || null;
   out.isMaker = !!ctx.user && ctx.user.id === p.maker_id;
+  if (p.kind !== 'place') {
+    out.picture = picturePath(p);
+    // For people's own sites, so nofollow: Google asks for that on links that come with a widget.
+    out.badge = { image: badgePath(p), code: `<a href="https://${ctx.env.BADGE_HOST}/p/${p.slug}" rel="nofollow"><img src="https://${ctx.env.BADGE_HOST}${badgePath(p)}" alt="Find us on Comuna" width="150" height="50"></a>` };
+  }
   if (ctx.user) {
     const mine = (await ctx.env.DB.prepare(
       "SELECT type FROM events WHERE project_id = ? AND user_id = ? AND type IN ('upvote','save')"
@@ -438,11 +446,12 @@ async function apiSubmit(ctx, waitUntil) {
   const niche = body.niche && /^[a-z0-9-]{2,30}$/.test(body.niche)
     ? (await ctx.env.DB.prepare('SELECT slug FROM niches WHERE slug = ?').bind(body.niche).first())?.slug ?? null
     : ctx.niche;
+  const symbol = pickSymbol(name, new Set((await ctx.env.DB.prepare('SELECT DISTINCT symbol FROM projects').all()).results.map((r) => r.symbol)));
   await ctx.env.DB.prepare(
-    `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at,
+    `INSERT INTO projects (symbol, slug, url, host, name, tagline, description, icon, image, category, niche, maker_id, webhook_secret, color, created_at,
        claimed, status, review_reason, submitted, submit_visitor, submit_ip)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-  ).bind(slug, landed, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600),
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+  ).bind(symbol, slug, landed, host, name, (meta.description || '').slice(0, 140), (meta.description || '').slice(0, 600),
     meta.icon, meta.image, category, niche, ctx.user?.id ?? SYSTEM_USER, rand(16), colorFor(host), now(),
     ctx.user ? 1 : 0, review.ok ? 'live' : 'pending', review.reason, ctx.visitorId, ctx.ipHash).run();
   await markMaker(ctx);
@@ -914,17 +923,27 @@ async function go(ctx, slug) {
   return new Response(null, { status: 302, headers: { location: dest.toString(), 'cache-control': 'no-store' } });
 }
 
-// ---------- badge ----------
-async function badge(ctx, slug) {
-  const p = await projectBySlug(ctx.env, slug);
-  const label = !p ? 'not listed' : now() - p.created_at < FRESH_MS ? 'new today' : `#${p.rank ?? '–'} · GPI ${p.gpi}`;
-  const brand = ctx.env.BRAND_NAME || 'Comuna';
-  const w1 = 8 + brand.length * 7.2, w2 = 12 + label.length * 6.8;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w1 + w2}" height="22" role="img" aria-label="${esc(brand)}: ${esc(label)}">
-<rect width="${w1}" height="22" fill="#00a86b"/><rect x="${w1}" width="${w2}" height="22" fill="#04140d"/>
-<g font-family="Verdana,DejaVu Sans,sans-serif" font-size="12" font-weight="bold"><text x="6" y="15" fill="#04140d">${esc(brand)}</text>
-<text x="${w1 + 6}" y="15" fill="#fff">${esc(label)}</text></g></svg>`;
-  return new Response(svg, { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'public, max-age=300' } });
+// ---------- share picture ----------
+// The version changes with what the picture shows, so sites that keep a copy fetch a new one after an edit.
+function picturePath(p) {
+  let h = 0;
+  for (const c of `${p.symbol}|${p.category}|${p.name}|${p.tagline}`) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  return `/picture/${p.slug}.png?v=${h.toString(36)}`;
+}
+
+let parts;
+async function sharePicture(req, env, ectx, slug) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return err(405, 'Method not allowed');
+  const p = await projectBySlug(env, slug);
+  if (!p || p.kind === 'place') return new Response('Not found', { status: 404 });
+  // Keyed by the current version, whatever the address asked for, so made-up versions cost nothing extra.
+  const key = new URL(picturePath(p), req.url).toString();
+  const hit = await caches.default.match(key);
+  if (hit) return hit;
+  parts ??= readParts(pictureParts);
+  const res = new Response(picture(p, parts), { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
+  ectx.waitUntil(caches.default.put(key, res.clone()));
+  return res;
 }
 
 // ---------- profile page with share-card meta ----------
@@ -938,6 +957,7 @@ async function profilePage(ctx, slug) {
   const desc = p.kind === 'place' ? `${p.name}: ${[placeAddress(p), p.phone, hoursText(p.hours)].filter(Boolean).join(' · ')}` : p.tagline || `Discover ${p.name} on ${brand}.`;
   const n = n0;
   const path = pathOf(p, n);
+  const image = p.kind === 'place' ? p.image : ctx.url.origin + picturePath(p);
   const total = await liveCount(ctx.env, n?.slug);
   const x = p.kind === 'place' ? await placeExtras(ctx.env, p, n) : { leads: [] };
   const ssrBody = projectHtml(p, { brand, total, path, nicheName: n?.name, cityName: n?.city ? CITIES[n.city]?.name : null, cat: n?.category, noun: x.noun, leads: x.leads });
@@ -949,8 +969,8 @@ async function profilePage(ctx, slug) {
     .on('head', {
       element(e) {
         e.append(`<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}">
-<meta property="og:url" content="${esc(ctx.url.origin + path)}">${p.image ? `<meta property="og:image" content="${esc(p.image)}">` : ''}
-<meta name="twitter:card" content="${p.image ? 'summary_large_image' : 'summary'}">${ssrHead}`, { html: true });
+<meta property="og:url" content="${esc(ctx.url.origin + path)}">${image ? `<meta property="og:image" content="${esc(image)}">` : ''}${p.kind === 'place' ? '' : '<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">'}
+<meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">${ssrHead}`, { html: true });
       },
     })
     .transform(new Response(page.body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, max-age=60' } }));
@@ -1034,6 +1054,13 @@ export async function rebuild(env) {
     "SELECT project_id, COUNT(*) n FROM events WHERE held_until > ? AND status = 'ok' GROUP BY project_id"
   ).bind(t).all()).results.map((r) => [r.project_id, r.n]));
 
+  const symbols = new Set(projects.map((p) => p.symbol));
+  for (const p of [...projects].sort((a, b) => a.slug.localeCompare(b.slug))) {
+    if (symbolOptions(p.name).includes(p.symbol)) continue; // new, or renamed to something its symbol doesn't fit
+    p.symbol = pickSymbol(p.name, symbols);
+    symbols.add(p.symbol);
+  }
+
   for (const p of projects) {
     const known = makers.get(p.maker_id);
     // Whoever submitted the site counts as its maker, signed in or not.
@@ -1064,10 +1091,10 @@ export async function rebuild(env) {
     for (const p of ranked) if (byId.has(p.id)) { p.rank = byId.get(p.id).rank; p.tier = byId.get(p.id).tier; }
   }
 
-  const updates = projects.map((p) => db.prepare('UPDATE projects SET gpi = ?, rank = ?, tier = ?, breakdown = ?, scored_at = ? WHERE id = ?')
-    .bind(p.gpi, p.rank ?? null, p.tier, p.breakdown, t, p.id));
+  const updates = projects.map((p) => db.prepare('UPDATE projects SET gpi = ?, rank = ?, tier = ?, breakdown = ?, scored_at = ?, symbol = ? WHERE id = ?')
+    .bind(p.gpi, p.rank ?? null, p.tier, p.breakdown, t, p.symbol, p.id));
   const tile = (p, extra = {}) => ({
-    slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category,
+    slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category, symbol: p.symbol,
     niche: p.niche, forSale: !!p.for_sale, gpi: p.gpi, rank: p.rank, tier: p.tier, isDemo: !!p.is_demo, createdAt: p.created_at, trend: p.trend,
     kind: p.kind || 'site', claimed: p.claimed !== 0, locality: p.locality, address: p.address, neighborhood: p.neighborhood,
     path: pathOf(p, nicheBy.get(p.niche)), ...extra,
@@ -1080,6 +1107,10 @@ export async function rebuild(env) {
   rankAndTier(apps);
   const at = new Map(apps.map((p) => [p.id, { rank: p.rank, tier: p.tier }]));
   updates.push(snap('_all', apps.map((p) => tile(p, at.get(p.id))), fresh.filter((p) => p.kind !== 'place')));
+  // Each run replaces today's row, so the last one of the day stays.
+  const day = [...apps.map((p) => ({ ...p, ...at.get(p.id) })), ...fresh.filter((p) => p.kind !== 'place' && !p.niche)];
+  updates.push(db.prepare('INSERT OR REPLACE INTO history VALUES (?, ?)')
+    .bind(dayOf(t), JSON.stringify(day.map((p) => [p.slug, p.name, p.symbol, p.category, p.rank ?? null, p.tier, p.gpi]))));
   for (const n of niches) {
     const inN = sorted.filter((p) => p.niche === n.slug).sort((a, b) => a.rank - b.rank);
     const noun = CATS[n.category]?.noun;
@@ -1107,7 +1138,7 @@ export default {
     }
     const path = url.pathname;
     const first = path.split('/')[1] || '';
-    const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'api', 'auth', 'go', 'p', 'badge', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
+    const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'api', 'auth', 'go', 'p', 'picture', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
     if (!isApp) return env.ASSETS.fetch(req);
     // Same-origin check for state-changing requests (webhooks are the exception).
     if (req.method !== 'GET' && !path.startsWith('/api/hook/')) {
@@ -1115,6 +1146,8 @@ export default {
       if (origin && origin !== url.origin) return err(403, 'Cross-site request refused');
     }
     if (await tooMany(req, env, path)) return json({ error: 'Too many requests. Please wait a minute and try again.' }, 429, { 'retry-after': '60' });
+    const shot = path.match(/^\/picture\/([a-z0-9-]+)\.png$/);
+    if (shot) return sharePicture(req, env, ectx, shot[1]);
     const ctx = await context(req, env);
     const waitUntil = (p) => ectx.waitUntil(p);
     let res;
@@ -1157,7 +1190,6 @@ export default {
       else if ((m = path.match(/^\/api\/vote\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiVote(ctx, m[1]);
       else if ((m = path.match(/^\/api\/hook\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiHook(ctx, m[1]);
       else if ((m = path.match(/^\/go\/([a-z0-9-]+)$/))) res = await go(ctx, m[1]);
-      else if ((m = path.match(/^\/badge\/([a-z0-9-]+)\.svg$/))) res = await badge(ctx, m[1]);
       else if ((m = path.match(/^\/api\/act\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiAct(ctx, m[1]);
       else if ((m = path.match(/^\/api\/findus\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiFindUs(ctx, m[1]);
       else if ((m = path.match(/^\/qr\/([a-z0-9-]+)\.svg$/))) res = await qrSvg(ctx, m[1]);

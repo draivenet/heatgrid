@@ -3,11 +3,12 @@
   "name": "heatgrid",
   "main": "src/worker.js",
   "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"], // for node:zlib in src/picture.js
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/", "/sitemap.xml", "/robots.txt", "/llms.txt", "/api/*", "/auth/*", "/go/*", "/p/*", "/badge/*", "/n/*", "/qr/*", "/methodology", "/about"]
+    "run_worker_first": ["/", "/sitemap.xml", "/robots.txt", "/llms.txt", "/api/*", "/auth/*", "/go/*", "/p/*", "/picture/*", "/n/*", "/qr/*", "/methodology", "/about"]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "heatgrid", "database_id": "f4ec77b0-3114-4583-9488-3f50e9e91e3d", "migrations_dir": "migrations" }
@@ -31,6 +32,8 @@
     "BRAND_NAME": "Comuna",
     // Main address. workers.dev and www redirect here. Leave empty to serve every address as is.
     "CANONICAL_HOST": "",
+    // Address used in badge codes. People paste those on their own sites, so it must never change.
+    "BADGE_HOST": "comuna.si",
     // Set once a real domain is chosen; niches then live at <niche>.<ROOT_DOMAIN>.
     "ROOT_DOMAIN": "",
     // Comma-separated GitHub logins that can open /admin.

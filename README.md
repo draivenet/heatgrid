@@ -7,9 +7,10 @@ Runs entirely on Cloudflare's free tier: one Worker (API + static assets), a D1 
 ## How it works
 
 - `public/` is the static front end (grid, project profiles, URL-only submission, maker tools, admin).
-- `src/worker.js` handles the API, GitHub sign-in, tracked outbound links (`/go/<slug>`), share links (`/p/<slug>?r=<code>`), live rank badges (`/badge/<slug>.svg`), the signup webhook (`/api/hook/<slug>`), and the hourly rescoring.
+- `src/worker.js` handles the API, GitHub sign-in, tracked outbound links (`/go/<slug>`), share links (`/p/<slug>?r=<code>`), share pictures (`/picture/<slug>.png`), the signup webhook (`/api/hook/<slug>`), and the hourly rescoring.
 - `src/gpi.js` is the scoring algorithm, as pure functions with unit tests in `test/`.
 - `src/meta.js` reads a submitted site's name, description, icon and social image.
+- `scripts/build-images.js` runs before every deploy and makes the badges and the parts for the share pictures.
 - Niches: add one in `/admin`; it gets its own grid at `/n/<slug>`, and at `<slug>.<ROOT_DOMAIN>` once `ROOT_DOMAIN` is set.
 
 ### Genuine Popularity Index
@@ -46,6 +47,12 @@ Listing without sign-in turns on once the real Turnstile keys are set, because t
 | Page and data loads, per address | 200 a minute |
 
 Shared page data is kept in memory for a minute to save database reads. On the Workers Free plan Cloudflare stops at its daily limits and never bills. On Workers Paid, also set a spending limit under Billing > Spend limits.
+
+### Badges, share pictures and history
+
+- **Badge:** a fixed "Find us on Comuna" image with the app's symbol, one ready-made file per symbol and color (`/b/wa-fun.svg`). Cloudflare serves static files free and without a limit, so badges on busy sites never use up the 100,000 Worker requests a day. It is optional, carries no keywords and links with `rel="nofollow"`, as Google asks for widget links. Keep old badge addresses working: they are pasted on other people's sites.
+- **Share picture:** a PNG for every app, made on request by `src/picture.js` and cached for a day. It is also the preview picture of the app's link.
+- **History:** the `history` table keeps the grid as it was at the end of each day, for a later time-lapse.
 
 ## Local development
 
