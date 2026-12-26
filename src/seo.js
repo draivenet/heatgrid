@@ -214,7 +214,8 @@ export function privacyHtml(brand, contact) {
 <p>We use this only to sign you in, to connect you to the apps you list, save and vote for, and to tell real accounts from fake ones. We never see your password.</p>
 <h2>When you use the site</h2>
 <ul><li>We record opens, clicks, shares, votes and saves on each app, with a random visitor ID, a scrambled form of your internet address, your network provider's number and the site you came from. This stops people from inflating a ranking.</li>
-<li>We use only the cookies the site needs: the visitor ID, your sign-in, and a note that you passed the human check. Sign-in lasts 30 days.</li></ul>
+<li>We use only the cookies the site needs: the visitor ID, your sign-in, and a note that you passed the human check. Sign-in lasts 30 days.</li>
+<li>Cloudflare Web Analytics counts page visits for us: the page, the site you came from, your country, and your browser and device type. It uses no cookies and doesn't follow you to other sites.</li></ul>
 <h2>If we added your app</h2>
 <p>Some apps are listed from public information: the app's own page, and the public GitHub project that links to it. We keep the addresses of both and never write to makers. If an app is yours, its page here has buttons to claim it or remove it.${contact ? ` You can also write to <a href="mailto:${esc(contact)}">${esc(contact)}</a>.` : ''}</p>
 <h2>Who helps run it</h2>
