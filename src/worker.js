@@ -1,5 +1,6 @@
 import { betterAddress } from './address.js';
 import { score, trend, pickGems, TREND_DAYS, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY, WINDOW_DAYS } from './gpi.js';
+import { visitorPoints } from './visitors.js';
 import { readSiteMeta, guessCategory, normalizeUrl, shorten } from './meta.js';
 import {
   projectHtml, projectHead, listHtml, listHead, sitemap, robots, llmsTxt, placeAddress, hasWebsite, directionsUrl,
@@ -112,20 +113,35 @@ function finish(ctx, res) {
   return r;
 }
 
-// Keeps the answers every visitor shares in memory for a minute, so a busy page costs few database reads.
+// Keeps the answers every visitor shares in memory, so a busy page costs few database reads.
 const memory = new Map();
-async function memo(key, load) {
+async function memo(key, load, ms = 60000) {
   const hit = memory.get(key);
   if (hit && hit.until > now()) return hit.value;
-  const value = await load();
+  let value;
+  try { value = await load(); } catch (e) {
+    if (hit) return hit.value; // the database is out of reach or past its daily limit: an older copy beats an error
+    throw e;
+  }
   if (memory.size > 200) memory.clear();
-  memory.set(key, { value, until: now() + 60000 });
+  memory.set(key, { value, until: now() + ms });
   return value;
 }
-// How many apps the rank is out of. The last rank comes from the same rescore as this app's own rank, so the two always agree.
-const rankedCount = (env, p, niche) => memo(`ranked|${niche || ''}|${p.scored_at}`, async () => (await (niche
-  ? env.DB.prepare("SELECT MAX(rank) n FROM projects WHERE status = 'live' AND niche = ?").bind(niche)
-  : env.DB.prepare("SELECT MAX(rank) n FROM projects WHERE status = 'live'")).first()).n || 0);
+// The grid as the last rescore left it: one database row, read at most once a minute.
+const readGrid = (env, niche) => memo(`grid|${niche}`, async () => {
+  const read = async () => (await env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first())?.json;
+  let text = await read();
+  // Only a real grid is worth a rescore; made-up names must not trigger one.
+  if (!text && (niche === '_all' || await nicheOf(env, niche))) {
+    await rebuild(env);
+    text = await read();
+  }
+  text ||= JSON.stringify({ niche, grid: [], fresh: [], updatedAt: 0 });
+  const { grid, ranked = grid.length, updatedAt } = JSON.parse(text);
+  return { text, ranked, updatedAt };
+});
+// How many apps the rank is out of. Right after a rescore the grid in memory can be a minute older than the app's own rank, hence the max.
+const rankedCount = async (env, p, niche) => Math.max((await readGrid(env, niche || '_all')).ranked, p.rank || 0);
 
 // Per-address limits, checked before any database work. The numbers are in wrangler.jsonc.
 async function tooMany(req, env, path) {
@@ -178,10 +194,10 @@ const hasGithub = (env) => !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
 const hasGoogle = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 
 // ---------- API handlers ----------
-async function apiConfig(ctx) {
+async function configData(ctx) {
   const { env } = ctx;
   const niches = await memo('niches', async () => (await env.DB.prepare('SELECT slug, name, description, kind, intro, city, category FROM niches ORDER BY name').all()).results);
-  return json({
+  return {
     turnstileSiteKey: env.TURNSTILE_SITE_KEY || TS_TEST_SITE,
     signInGithub: hasGithub(env),
     signInGoogle: hasGoogle(env),
@@ -198,23 +214,21 @@ async function apiConfig(ctx) {
     hostNiche: ctx.niche,
     rootDomain: env.ROOT_DOMAIN || null,
     human: ctx.human,
-  });
+  };
 }
 
 async function apiGrid(ctx) {
-  const niche = ctx.url.searchParams.get('niche') || ctx.niche || '_all';
-  const read = async () => (await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first())?.json;
-  const snapshot = await memo(`grid|${niche}`, async () => {
-    const found = await read();
-    if (found) return found;
-    // Only a real grid is worth a rescore; made-up names must not trigger one.
-    if (niche !== '_all' && !(await nicheOf(ctx.env, niche))) return null;
-    await rebuild(ctx.env);
-    return read();
-  });
-  return new Response(snapshot || JSON.stringify({ niche, grid: [], fresh: [], updatedAt: now() }), {
-    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60' },
-  });
+  const { text } = await readGrid(ctx.env, ctx.url.searchParams.get('niche') || ctx.niche || '_all');
+  return new Response(text, { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'public, max-age=60' } });
+}
+
+// The data the page needs first, sent inside it. Every request counts toward the free daily limit, and asking separately took three more.
+async function bootTag(ctx, { niche, project } = {}) {
+  const [config, me, grid] = await Promise.all([configData(ctx), meData(ctx), niche && readGrid(ctx.env, niche)]);
+  const parts = [`"config":${JSON.stringify(config)}`, `"me":${JSON.stringify(me)}`];
+  if (grid) parts.push(`"grid":${grid.text}`);
+  if (project) parts.push(`"project":${JSON.stringify(project)}`);
+  return `<script type="application/json" id="boot">{${parts.join(',').replace(/</g, '\\u003c')}}</script>`;
 }
 
 function publicProject(p) {
@@ -250,7 +264,10 @@ const pathOf = (p, n) => (n?.city && n?.category ? placePath(n.city, n.category,
 
 async function apiProject(ctx, slug) {
   const p = await projectBySlug(ctx.env, slug);
-  if (!p) return err(404, 'Project not found');
+  return p ? json(await projectData(ctx, p)) : err(404, 'Project not found');
+}
+
+async function projectData(ctx, p) {
   const out = publicProject(p);
   const n = await nicheOf(ctx.env, p.niche);
   out.totalProjects = await rankedCount(ctx.env, p, n?.slug);
@@ -276,24 +293,27 @@ async function apiProject(ctx, slug) {
     out.saved = mine.includes('save');
   }
   if (out.isMaker) out.webhookSecret = p.webhook_secret;
-  return json(out);
+  return out;
 }
 
-// A page view: records the daily view and, on a later day, a return visit.
-async function apiView(ctx, slug) {
+// A page view. With { project: true } it also answers with the app's details, so opening an app takes one request.
+async function apiView(ctx, slug, waitUntil) {
+  const body = await readBody(ctx.req);
   const p = await projectBySlug(ctx.env, slug);
   if (!p) return err(404, 'Project not found');
+  // The visitor doesn't wait for the counting.
+  waitUntil(recordView(ctx, p).catch((e) => console.error('view not recorded', e?.message || e)));
+  return json({ ok: true, project: body.project === true ? await projectData(ctx, p) : undefined });
+}
+
+// Counts a visitor's first day on an app's page as an open, and each later day as a return visit.
+const SEEN = "FROM events WHERE project_id = ? AND visitor_id = ? AND type IN ('open','return')";
+async function recordView(ctx, p) {
+  if (isBot(ctx.req)) return;
   await markMaker(ctx);
-  const today = dayOf(now());
-  const prev = await ctx.env.DB.prepare('SELECT MAX(day) d FROM views WHERE project_id = ? AND visitor_id = ?').bind(p.id, ctx.visitorId).first();
-  await ctx.env.DB.prepare('INSERT OR IGNORE INTO views VALUES (?, ?, ?)').bind(p.id, ctx.visitorId, today).run();
-  let returned = false;
-  if (prev?.d == null) await addEvent(ctx, p, 'open', { source: refererSource(ctx.req, ctx.url) });
-  if (prev?.d != null && prev.d < today) {
-    await addEvent(ctx, p, 'return', { source: 'direct' });
-    returned = true;
-  }
-  return json({ ok: true, returned, firstVisit: prev?.d == null });
+  const last = (await ctx.env.DB.prepare(`SELECT MAX(created_at) t ${SEEN}`).bind(p.id, ctx.visitorId).first())?.t;
+  if (last == null) await addEvent(ctx, p, 'open', { source: refererSource(ctx.req, ctx.url) });
+  else if (dayOf(last) < dayOf(now())) await addEvent(ctx, p, 'return', { source: 'direct' });
 }
 
 // A visitor who arrived through a share link and stayed 10+ seconds or acted.
@@ -305,7 +325,7 @@ async function apiArrive(ctx, slug) {
   if (!code) return json({ ok: false });
   if (code.visitor_id === ctx.visitorId || (ctx.user && code.user_id === ctx.user.id)) return json({ ok: false, reason: 'own link' });
   // Only new visitors: no view of this project before today.
-  const prior = await ctx.env.DB.prepare('SELECT 1 FROM views WHERE project_id = ? AND visitor_id = ? AND day < ?').bind(p.id, ctx.visitorId, dayOf(now())).first();
+  const prior = await ctx.env.DB.prepare(`SELECT 1 ${SEEN} AND created_at < ?`).bind(p.id, ctx.visitorId, dayOf(now()) * DAY).first();
   const already = await ctx.env.DB.prepare(
     "SELECT 1 FROM events WHERE project_id = ? AND visitor_id = ? AND type IN ('share','reshare')"
   ).bind(p.id, ctx.visitorId).first();
@@ -483,15 +503,15 @@ async function apiUpdateProject(ctx, slug) {
   return json({ ok: true });
 }
 
-async function apiMe(ctx) {
-  if (!ctx.user) return json({ user: null });
+async function meData(ctx) {
+  if (!ctx.user) return { user: null, projects: [] };
   const projects = (await ctx.env.DB.prepare('SELECT * FROM projects WHERE maker_id = ? ORDER BY created_at DESC').bind(ctx.user.id).all()).results;
   const waiting = ctx.user.is_admin ? (await ctx.env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'pending'").first()).n : 0;
-  return json({
+  return {
     waiting,
     user: { login: ctx.user.login, name: ctx.user.name, avatar: ctx.user.avatar, isAdmin: !!ctx.user.is_admin },
     projects: projects.map((p) => ({ ...publicProject(p), webhookSecret: p.webhook_secret, status: p.status })),
-  });
+  };
 }
 
 // The apps this person saved, newest first.
@@ -511,7 +531,8 @@ async function apiHook(ctx, slug) {
   if (given !== p.webhook_secret) return err(401, 'Bad secret');
   const body = await readBody(ctx.req);
   const ext = String(body.id || rand(8)).slice(0, 64);
-  const today = await ctx.env.DB.prepare("SELECT COUNT(*) n FROM events WHERE project_id = ? AND type = 'signup' AND created_at > ?").bind(p.id, now() - DAY).first();
+  // Signups are stored under 'hook:<id>'. The range lets the index skip everyone else's events.
+  const today = await ctx.env.DB.prepare("SELECT COUNT(*) n FROM events WHERE project_id = ? AND visitor_id >= 'hook:' AND visitor_id < 'hook;' AND type = 'signup' AND created_at > ?").bind(p.id, now() - DAY).first();
   if (today.n >= 200) return err(429, 'Daily signup limit reached');
   const dup = await ctx.env.DB.prepare("SELECT 1 FROM events WHERE project_id = ? AND type = 'signup' AND visitor_id = ?").bind(p.id, 'hook:' + ext).first();
   if (dup) return json({ ok: true, duplicate: true });
@@ -826,14 +847,18 @@ async function categoryPage(ctx, city, cat) {
 }
 
 // ---------- server-rendered pages for crawlers and AI assistants ----------
-async function withSsr(ctx, { title, description, head, body, status = 200 }) {
-  const page = await ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url)));
+// Signed-in pages carry the person's own data, so browsers must not keep them. The rest are checked again on every visit.
+const pageHeaders = (ctx) => ({ 'content-type': 'text/html; charset=utf-8', 'cache-control': ctx.user ? 'private, no-store' : 'private, no-cache' });
+
+async function withSsr(ctx, { title, description, head = '', body, niche, status = 200 }) {
+  const [page, boot] = await Promise.all([ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url))), bootTag(ctx, { niche })]);
   return new HTMLRewriter()
     .on('title', { element(e) { if (title) e.setInnerContent(title); } })
     .on('meta[name="description"]', { element(e) { if (description) e.setAttribute('content', description); } })
     .on('head', { element(e) { e.append(head, { html: true }); } })
-    .on('main#app', { element(e) { e.setInnerContent(body, { html: true }); } })
-    .transform(new Response(page.body, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, max-age=60' } }));
+    .on('main#app', { element(e) { if (body) e.setInnerContent(body, { html: true }); } })
+    .on('body', { element(e) { e.append(boot, { html: true }); } })
+    .transform(new Response(page.body, { status, headers: pageHeaders(ctx) }));
 }
 
 async function listPage(ctx, nicheSlug) {
@@ -844,13 +869,20 @@ async function listPage(ctx, nicheSlug) {
     n = await db.prepare('SELECT * FROM niches WHERE slug = ?').bind(nicheSlug).first();
     if (!n) return withSsr(ctx, { title: `Not found · ${brand}`, head: '', body: '<h1>Not found</h1>', status: 404 });
   }
-  const items = await memo(`list|${n?.slug || ''}`, async () => (await db.prepare(
-    `SELECT * FROM projects WHERE status = 'live' ${n ? 'AND niche = ?' : "AND kind != 'place' AND niche IS NULL"} ORDER BY (rank IS NULL), rank, created_at DESC LIMIT 200`
-  ).bind(...(n ? [n.slug] : [])).all()).results.map((p) => ({ ...p, path: `/p/${p.slug}` })));
-  const title = n ? n.name : 'The periodic table of AI-built apps';
-  const path = n ? `/n/${n.slug}` : '/';
-  const opts = { title, intro: n ? (n.intro || n.description) : 'Every AI-built app listed here holds a tile; real engagement decides its size.', items, origin: ctx.url.origin, brand, path, updatedAt: items[0]?.scored_at, noun: n ? 'entries' : 'AI-built apps' };
-  return withSsr(ctx, { title: n ? `${n.name} · ${brand}` : null, description: opts.intro, head: listHead(opts), body: listHtml(opts) });
+  const niche = n?.slug || '_all';
+  const { updatedAt } = await readGrid(ctx.env, niche);
+  // The list only changes with a rescore, so each one is read and written out once.
+  const page = await memo(`list|${niche}|${updatedAt}|${ctx.url.origin}`, async () => {
+    const items = (await db.prepare(
+      `SELECT * FROM projects WHERE status = 'live' ${n ? 'AND niche = ?' : "AND kind != 'place' AND niche IS NULL"} ORDER BY (rank IS NULL), rank, created_at DESC LIMIT 200`
+    ).bind(...(n ? [n.slug] : [])).all()).results.map((p) => ({ ...p, path: `/p/${p.slug}` }));
+    const opts = {
+      title: n ? n.name : 'The periodic table of AI-built apps', intro: n ? (n.intro || n.description) : 'Every AI-built app listed here holds a tile; real engagement decides its size.',
+      items, origin: ctx.url.origin, brand, path: n ? `/n/${n.slug}` : '/', updatedAt: updatedAt || undefined, noun: n ? 'entries' : 'AI-built apps',
+    };
+    return { description: opts.intro, head: listHead(opts), body: listHtml(opts) };
+  }, 3600000);
+  return withSsr(ctx, { title: n ? `${n.name} · ${brand}` : null, niche, ...page });
 }
 
 // ---------- auth ----------
@@ -958,14 +990,19 @@ async function googleAuth(ctx, path, back) {
 }
 
 // ---------- outbound click ----------
-async function go(ctx, slug) {
-  const p = await projectBySlug(ctx.env, slug);
-  if (!p) return new Response('Not found', { status: 404 });
+async function recordClick(ctx, p) {
   await markMaker(ctx);
   const seen = await ctx.env.DB.prepare(
     "SELECT 1 FROM events WHERE project_id = ? AND visitor_id = ? AND type = 'click' AND created_at > ?"
   ).bind(p.id, ctx.visitorId, now() - DAY).first();
   if (!seen) await addEvent(ctx, p, 'click', { source: ctx.url.searchParams.get('via') || refererSource(ctx.req, ctx.url) });
+}
+
+async function go(ctx, slug, waitUntil) {
+  const p = await projectBySlug(ctx.env, slug);
+  if (!p) return new Response('Not found', { status: 404 });
+  // The visitor goes on right away, also when counting fails.
+  waitUntil(recordClick(ctx, p).catch((e) => console.error('click not recorded', e?.message || e)));
   if (p.kind === 'place' && p.host.startsWith('place-')) return new Response(null, { status: 302, headers: { location: mapsUrl(p), 'cache-control': 'no-store' } });
   const dest = new URL(p.url);
   dest.searchParams.set('ref', 'comuna');
@@ -998,8 +1035,7 @@ async function sharePicture(req, env, ectx, slug) {
 // ---------- profile page with share-card meta ----------
 async function profilePage(ctx, slug) {
   const p = await projectBySlug(ctx.env, slug);
-  const page = await ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url)));
-  if (!p) return new Response(page.body, { status: 404, headers: page.headers });
+  if (!p) return withSsr(ctx, { status: 404 });
   const brand = ctx.env.BRAND_NAME || 'Comuna';
   const n0 = await nicheOf(ctx.env, p.niche);
   const title = n0?.city ? `${p.name}, ${CITIES[n0.city]?.name || ''} · ${CATS[n0.category]?.name || ''} · ${brand}` : `${p.name} on ${brand}`;
@@ -1011,6 +1047,7 @@ async function profilePage(ctx, slug) {
   const x = p.kind === 'place' ? await placeExtras(ctx.env, p, n) : { leads: [] };
   const ssrBody = projectHtml(p, { brand, total, path, nicheName: n?.name, cityName: n?.city ? CITIES[n.city]?.name : null, cat: n?.category, noun: x.noun, leads: x.leads });
   const ssrHead = projectHead(p, { origin: ctx.url.origin, brand, path, cat: n?.category });
+  const [page, boot] = await Promise.all([ctx.env.ASSETS.fetch(new Request(new URL('/index.html', ctx.url))), projectData(ctx, p).then((project) => bootTag(ctx, { project }))]);
   return new HTMLRewriter()
     .on('main#app', { element(e) { e.setInnerContent(ssrBody, { html: true }); } })
     .on('title', { element(e) { e.setInnerContent(title); } })
@@ -1022,7 +1059,8 @@ async function profilePage(ctx, slug) {
 <meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}">${ssrHead}`, { html: true });
       },
     })
-    .transform(new Response(page.body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'private, max-age=60' } }));
+    .on('body', { element(e) { e.append(boot, { html: true }); } })
+    .transform(new Response(page.body, { headers: pageHeaders(ctx) }));
 }
 
 // ---------- scoring ----------
@@ -1045,7 +1083,7 @@ export async function rebuild(env) {
   // Spike hold: compare the last hour's votes from new accounts to the previous week.
   const newVotes = (await db.prepare(
     `SELECT e.project_id, CAST(e.created_at / 3600000 AS INTEGER) h, COUNT(*) n FROM events e JOIN users u ON u.id = e.user_id
-     WHERE e.type IN ('upvote','save') AND e.created_at > ? AND u.created_at > ? AND e.held_until IS NULL AND e.status = 'ok'
+     WHERE e.user_id IS NOT NULL AND e.type IN ('upvote','save') AND e.created_at > ? AND u.created_at > ? AND e.held_until IS NULL AND e.status = 'ok'
      GROUP BY e.project_id, h`
   ).bind(t - 7 * DAY, t - 7 * DAY).all()).results;
   const hourNow = Math.floor(t / 3600000);
@@ -1068,9 +1106,10 @@ export async function rebuild(env) {
   }
   if (holds.length) await db.batch(holds);
 
+  const crowd = await visitorPoints(db, t);
   const events = (await db.prepare(
-    "SELECT * FROM events WHERE created_at > ? AND status = 'ok' AND (held_until IS NULL OR held_until < ?)"
-  ).bind(since, t).all()).results;
+    "SELECT * FROM events WHERE user_id IS NOT NULL AND created_at > ? AND status = 'ok' AND (held_until IS NULL OR held_until < ?)"
+  ).bind(since, t).all()).results.concat(crowd.events);
   const users = (await db.prepare(
     'SELECT id, created_at, github_created_at FROM users WHERE id IN (SELECT DISTINCT user_id FROM events WHERE created_at > ? AND user_id IS NOT NULL)'
   ).bind(since).all()).results;
@@ -1091,8 +1130,11 @@ export async function rebuild(env) {
     if (!makers.has(m.user_id)) makers.set(m.user_id, { userIds: new Set([m.user_id]), visitorIds: new Set(), ipHashes: new Set() });
     makers.get(m.user_id)[m.kind === 'ip' ? 'ipHashes' : 'visitorIds'].add(m.value);
   }
-  const visitors = new Map((await db.prepare('SELECT project_id, COUNT(DISTINCT visitor_id) n FROM views WHERE day >= ? GROUP BY project_id')
-    .bind(dayOf(t) - WINDOW_DAYS).all()).results.map((r) => [r.project_id, r.n]));
+  // Counting visitors reads the whole table, so that happens once a day. In between, the last count stays.
+  const newDay = !(await db.prepare('SELECT 1 FROM history WHERE day = ?').bind(dayOf(t)).first());
+  const visitors = new Map(newDay
+    ? (await db.prepare("SELECT project_id, COUNT(DISTINCT visitor_id) n FROM events WHERE type IN ('open','return') AND created_at > ? GROUP BY project_id").bind(since).all()).results.map((r) => [r.project_id, r.n])
+    : projects.map((p) => [p.id, activityOf(p).visitors]));
   const evByProject = new Map();
   for (const e of events) {
     if (!evByProject.has(e.project_id)) evByProject.set(e.project_id, []);
@@ -1100,9 +1142,11 @@ export async function rebuild(env) {
   }
 
   const held = new Map((await db.prepare(
-    "SELECT project_id, COUNT(*) n FROM events WHERE held_until > ? AND status = 'ok' GROUP BY project_id"
+    "SELECT project_id, COUNT(*) n FROM events WHERE user_id IS NOT NULL AND held_until > ? AND status = 'ok' GROUP BY project_id"
   ).bind(t).all()).results.map((r) => [r.project_id, r.n]));
 
+  const stored = (p) => JSON.stringify([p.gpi, p.rank ?? null, p.tier, p.breakdown, p.symbol]);
+  const before = new Map(projects.map((p) => [p.id, stored(p)]));
   const symbols = new Set(projects.map((p) => p.symbol));
   for (const p of [...projects].sort((a, b) => a.slug.localeCompare(b.slug))) {
     if (symbolOptions(p.name).includes(p.symbol)) continue; // new, or renamed to something its symbol doesn't fit
@@ -1119,8 +1163,9 @@ export async function rebuild(env) {
       ipHashes: new Set([...(known?.ipHashes || []), p.submit_ip].filter(Boolean)),
     };
     const evs = evByProject.get(p.id) || [];
-    const r = score(evs, { now: t, actors, maker });
-    p.trend = trend(evs, { now: t, actors, maker });
+    const { rows: others, people } = crowd.apps.get(p.id) || {};
+    const r = score(evs, { now: t, actors, maker, others, people });
+    p.trend = trend(evs, { now: t, actors, maker, others, people });
     p.gpi = r.gpi;
     p.breakdown = JSON.stringify({ S: Math.round(r.S * 10) / 10, bySignal: r.bySignal, counts: r.counts, discounted: r.discounted, held: held.get(p.id) || 0, people: r.people, visitors: visitors.get(p.id) || 0 });
   }
@@ -1140,7 +1185,8 @@ export async function rebuild(env) {
     for (const p of ranked) if (byId.has(p.id)) { p.rank = byId.get(p.id).rank; p.tier = byId.get(p.id).tier; }
   }
 
-  const updates = projects.map((p) => db.prepare('UPDATE projects SET gpi = ?, rank = ?, tier = ?, breakdown = ?, scored_at = ?, symbol = ? WHERE id = ?')
+  // Most apps don't change in an hour. Their rows are written once a day, which keeps the "as of" date on their pages right.
+  const updates = projects.filter((p) => stored(p) !== before.get(p.id) || !p.scored_at || dayOf(p.scored_at) !== dayOf(t)).map((p) => db.prepare('UPDATE projects SET gpi = ?, rank = ?, tier = ?, breakdown = ?, scored_at = ?, symbol = ? WHERE id = ?')
     .bind(p.gpi, p.rank ?? null, p.tier, p.breakdown, t, p.symbol, p.id));
   const tile = (p, extra = {}) => ({
     slug: p.slug, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color, category: p.category, symbol: p.symbol,
@@ -1156,7 +1202,7 @@ export async function rebuild(env) {
   rankAndTier(apps);
   const at = new Map(apps.map((p) => [p.id, { rank: p.rank, tier: p.tier }]));
   const gems = pickGems(apps.map((p) => ({ slug: p.slug, host: p.host, tier: at.get(p.id).tier, visitors: visitors.get(p.id) || 0 })), t);
-  updates.push(snap('_all', apps.map((p) => tile(p, at.get(p.id))), fresh.filter((p) => p.kind !== 'place'), { gems }));
+  updates.push(snap('_all', apps.map((p) => tile(p, at.get(p.id))), fresh.filter((p) => p.kind !== 'place'), { gems, ranked: ranked.reduce((m, p) => Math.max(m, p.rank), 0) }));
   // Each run replaces today's row, so the last one of the day stays.
   const day = [...apps.map((p) => ({ ...p, ...at.get(p.id) })), ...fresh.filter((p) => p.kind !== 'place' && !p.niche)];
   updates.push(db.prepare('INSERT OR REPLACE INTO history VALUES (?, ?)')
@@ -1164,18 +1210,17 @@ export async function rebuild(env) {
   for (const n of niches) {
     const inN = sorted.filter((p) => p.niche === n.slug).sort((a, b) => a.rank - b.rank);
     const noun = CATS[n.category]?.noun;
-    updates.push(snap(n.slug, inN.map((p) => tile(p, noun ? { reason: rankReason({ ...p, scored_at: t }, { total: inN.length, noun, asOf: t }) } : {})), fresh.filter((p) => p.niche === n.slug), { name: n.name, city: n.city, category: n.category }));
+    updates.push(snap(n.slug, inN.map((p) => tile(p, noun ? { reason: rankReason({ ...p, scored_at: t }, { total: inN.length, noun, asOf: t }) } : {})), fresh.filter((p) => p.niche === n.slug), { name: n.name, city: n.city, category: n.category, ranked: inN.length }));
   }
   // D1 batches are limited in size; send in chunks.
   for (let i = 0; i < updates.length; i += 50) await db.batch(updates.slice(i, i + 50));
-  // Housekeeping: old views and expired sessions.
-  await db.batch([
-    db.prepare('DELETE FROM views WHERE day < ?').bind(dayOf(t) - WINDOW_DAYS - 1),
-    db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(t),
-  ]);
+  if (newDay) await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(t).run();
   memory.clear();
   return { projects: projects.length, events: events.length, held: holds.length };
 }
+
+// Pages the browser draws by itself, and whether they start from the grid.
+const SHELLS = { '/trending': true, '/new': true, '/saved': false, '/me': false, '/admin': false };
 
 // ---------- router ----------
 export default {
@@ -1185,7 +1230,7 @@ export default {
     if (better) return Response.redirect(better, req.method === 'GET' || req.method === 'HEAD' ? 301 : 308);
     const path = url.pathname;
     const first = path.split('/')[1] || '';
-    const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'privacy', 'api', 'auth', 'go', 'p', 'picture', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
+    const isApp = path === '/' || path in SHELLS || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'privacy', 'api', 'auth', 'go', 'p', 'picture', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
     if (!isApp) return env.ASSETS.fetch(req);
     // Same-origin check for state-changing requests (webhooks are the exception).
     if (req.method !== 'GET' && !path.startsWith('/api/hook/')) {
@@ -1201,6 +1246,7 @@ export default {
     try {
       let m;
       if (path === '/') res = await listPage(ctx, ctx.niche);
+      else if (path in SHELLS) res = await withSsr(ctx, { niche: SHELLS[path] ? ctx.niche || '_all' : null });
       else if (path === '/methodology' && !LOCAL) res = Response.redirect(`${url.origin}/about`, 301);
       else if (path === '/methodology') res = await withSsr(ctx, { title: `How the ranking works · ${env.BRAND_NAME || 'Comuna'}`, description: 'How Comuna ranks local businesses from genuine engagement.', head: `<link rel="canonical" href="${url.origin}/methodology">`, body: methodologyHtml(env.BRAND_NAME || 'Comuna') });
       else if (path === '/privacy') res = await withSsr(ctx, { title: `Privacy · ${env.BRAND_NAME || 'Comuna'}`, description: 'What Comuna stores about you, why, and for how long.', head: `<link rel="canonical" href="${url.origin}/privacy">`, body: privacyHtml(env.BRAND_NAME || 'Comuna', env.CONTACT_EMAIL) });
@@ -1224,20 +1270,20 @@ export default {
         const apps = (await env.DB.prepare("SELECT slug, name, tagline, category FROM projects WHERE status = 'live' AND kind != 'place' AND niche IS NULL ORDER BY (rank IS NULL), rank, name LIMIT 50").all()).results;
         res = new Response(llmsTxt(url.origin, env.BRAND_NAME || 'Comuna', LOCAL ? await allCities(env, 3) : [], apps), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
       }
-      else if (path === '/api/config') res = await apiConfig(ctx);
+      else if (path === '/api/config') res = json(await configData(ctx));
       else if (path === '/api/grid') res = await apiGrid(ctx);
-      else if (path === '/api/me') res = await apiMe(ctx);
+      else if (path === '/api/me') res = json(await meData(ctx));
       else if (path === '/api/saved') res = await apiSaved(ctx);
       else if (path === '/api/human' && req.method === 'POST') res = await apiHuman(ctx);
       else if (path === '/api/submit' && req.method === 'POST') res = await apiSubmit(ctx, waitUntil);
       else if (path.startsWith('/api/admin/')) res = await apiAdmin(ctx, path, waitUntil);
       else if ((m = path.match(/^\/api\/project\/([a-z0-9-]+)$/))) res = req.method === 'POST' ? await apiUpdateProject(ctx, m[1]) : await apiProject(ctx, m[1]);
-      else if ((m = path.match(/^\/api\/view\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiView(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/view\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiView(ctx, m[1], waitUntil);
       else if ((m = path.match(/^\/api\/arrive\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiArrive(ctx, m[1]);
       else if ((m = path.match(/^\/api\/share\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiShare(ctx, m[1]);
       else if ((m = path.match(/^\/api\/vote\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiVote(ctx, m[1]);
       else if ((m = path.match(/^\/api\/hook\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiHook(ctx, m[1]);
-      else if ((m = path.match(/^\/go\/([a-z0-9-]+)$/))) res = await go(ctx, m[1]);
+      else if ((m = path.match(/^\/go\/([a-z0-9-]+)$/))) res = await go(ctx, m[1], waitUntil);
       else if ((m = path.match(/^\/api\/act\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiAct(ctx, m[1]);
       else if ((m = path.match(/^\/api\/findus\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiFindUs(ctx, m[1]);
       else if ((m = path.match(/^\/qr\/([a-z0-9-]+)\.svg$/))) res = await qrSvg(ctx, m[1]);
