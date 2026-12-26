@@ -33,7 +33,7 @@ Genuineness = account trust × human check × independence from the maker. Decay
 
 Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 25 checks a day, about a fifth of the free allowance this Cloudflare account shares with its other projects. Sites beyond that wait for approval.
 
-Listing without sign-in turns on once the real Turnstile keys are set, because the test keys let bots through.
+Listing needs a signed-in account as well as the human check.
 
 ### Limits
 

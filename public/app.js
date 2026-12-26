@@ -16,6 +16,7 @@ async function api(path, opts = {}) {
 
 // ---------- human check (Turnstile) ----------
 let humanOk = false;
+let humanWhy = ''; // why the last check failed, for popups that a toast would sit behind
 function ensureHuman() {
   if (humanOk) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -23,18 +24,30 @@ function ensureHuman() {
     const box = $('#ts-human');
     box.innerHTML = '';
     let done = false;
-    const finish = (ok) => { if (done) return; done = true; if (dlg.open) dlg.close(); resolve(ok); };
+    humanWhy = '';
+    const finish = (ok, why = '') => { if (done) return; done = true; humanWhy = why; if (why) toast(why); if (dlg.open) dlg.close(); resolve(ok); };
     dlg.onclose = () => finish(false);
     const render = () => window.turnstile.render(box, {
       sitekey: CFG.turnstileSiteKey,
       callback: async (token) => {
         try { await api('/api/human', { method: 'POST', body: { token } }); humanOk = true; finish(true); }
-        catch { toast('Human check failed, please try again'); finish(false); }
+        catch { finish(false, 'Human check failed, please try again.'); }
       },
+      'error-callback': () => { finish(false, 'The human check did not load. Please try again.'); return true; },
     });
     dlg.showModal();
     if (window.turnstile) render();
-    else { const iv = setInterval(() => { if (window.turnstile) { clearInterval(iv); render(); } }, 200); }
+    else {
+      // An ad blocker can stop the check from loading; say so instead of waiting forever.
+      const started = Date.now();
+      const iv = setInterval(() => {
+        if (done) return clearInterval(iv);
+        if (window.turnstile) { clearInterval(iv); return render(); }
+        if (Date.now() - started < 10000) return;
+        clearInterval(iv);
+        finish(false, 'The human check did not load. Turn off your ad blocker for this site and try again.');
+      }, 200);
+    }
   });
 }
 
@@ -615,25 +628,35 @@ function viewAbout() {
 }
 
 // ---------- submit ----------
+const needsSignIn = () => !ME.user;
+// Messages inside the popup: a toast would sit behind it.
+function subNote(text, bad = false) {
+  $('#subnote').textContent = text;
+  $('#subnote').classList.toggle('bad', bad);
+}
 function openSubmit() {
   const dlg = $('#submit');
   $('#url').value = '';
-  $('#subnote').textContent = "That's all we need. We read your page and check it automatically. Most sites go live right away.";
+  $('#go').textContent = needsSignIn() ? 'Sign in with GitHub to list it' : 'List it free';
+  subNote(needsSignIn()
+    ? 'You need a free GitHub account to list an app. Enter your address, sign in, and we check it as soon as you are back.'
+    : "That's all we need. We read your page and check it automatically. Most sites go live right away.");
   dlg.showModal();
   $('#url').focus();
 }
 $('#subf').onsubmit = async (e) => {
   e.preventDefault();
   const url = $('#url').value.trim();
-  if (!ME.user && !CFG.openSubmit) {
-    if (!CFG.signIn) return toast('Sign-in is not set up yet');
+  if (needsSignIn()) {
+    if (!CFG.signIn) return subNote('Sign-in is not set up yet', true);
     sessionStorage.setItem('hg_pending_url', url);
     return signIn('/?submit=1');
   }
-  if (!(await ensureHuman())) return;
+  if (!(await ensureHuman())) return subNote(humanWhy || 'The human check did not finish, so nothing was listed. Please try again.', true);
   const go = $('#go');
   go.disabled = true;
-  $('#subnote').textContent = 'Reading and checking your site…';
+  go.textContent = 'Checking…';
+  subNote('Reading and checking your site. This can take up to half a minute.');
   try {
     const r = await api('/api/submit', { method: 'POST', body: { url, niche: location.pathname.startsWith('/n/') ? location.pathname.split('/')[2] : undefined } });
     $('#submit').close();
@@ -643,9 +666,9 @@ $('#subf').onsubmit = async (e) => {
     navigate(`/p/${r.slug}`);
     toast(`${r.name} is live in Fresh launches. Share your link to grow it.`);
   } catch (er) {
-    $('#subnote').textContent = er.message;
+    subNote(er.message, true);
     if (er.data?.slug) $('#subnote').innerHTML = `${esc(er.message)}. <a href="/p/${esc(er.data.slug)}" data-nav>See its listing</a>`;
-  } finally { go.disabled = false; }
+  } finally { go.disabled = false; go.textContent = 'List it free'; }
 };
 document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
 
@@ -699,7 +722,10 @@ async function route() {
   const params = new URLSearchParams(location.search);
   if (params.get('submit') === '1' && ME.user) {
     openSubmit();
-    $('#url').value = sessionStorage.getItem('hg_pending_url') || '';
     history.replaceState(null, '', '/');
+    // They already pressed the button before signing in, so carry on from there.
+    const pending = sessionStorage.getItem('hg_pending_url');
+    sessionStorage.removeItem('hg_pending_url');
+    if (pending) { $('#url').value = pending; $('#subf').requestSubmit(); }
   }
 })();
