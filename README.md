@@ -39,7 +39,7 @@ Makers can claim or remove an unclaimed listing on its page. Proof is a meta tag
 
 ### Spam check
 
-Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 25 checks a day, about a fifth of the free allowance this Cloudflare account shares with its other projects. Sites beyond that wait for approval.
+Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. `/api/waiting` returns how many are waiting, as a number only, for a daily reminder. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 25 checks a day, about a fifth of the free allowance this Cloudflare account shares with its other projects. Sites beyond that wait for approval.
 
 Listing needs a signed-in account as well as the human check.
 

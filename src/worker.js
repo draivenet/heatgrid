@@ -202,6 +202,12 @@ async function apiConfig(ctx) {
   });
 }
 
+// Only a number, so the daily reminder can ask without signing in.
+async function apiWaiting({ env }) {
+  const waiting = await memo('waiting', async () => (await env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'pending'").first()).n);
+  return json({ waiting });
+}
+
 async function apiGrid(ctx) {
   const niche = ctx.url.searchParams.get('niche') || ctx.niche || '_all';
   const read = async () => (await ctx.env.DB.prepare('SELECT json FROM snapshots WHERE niche = ?').bind(niche).first())?.json;
@@ -1301,6 +1307,7 @@ export default {
         res = new Response(llmsTxt(url.origin, env.BRAND_NAME || 'Comuna', LOCAL ? await allCities(env, 3) : [], apps), { headers: { 'content-type': 'text/plain; charset=utf-8' } });
       }
       else if (path === '/api/config') res = await apiConfig(ctx);
+      else if (path === '/api/waiting') res = await apiWaiting(ctx);
       else if (path === '/api/grid') res = await apiGrid(ctx);
       else if (path === '/api/me') res = await apiMe(ctx);
       else if (path === '/api/saved') res = await apiSaved(ctx);
