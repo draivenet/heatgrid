@@ -189,6 +189,44 @@ function bestFit(lists, width) {
   return lists.map((list) => ({ list, gaps: gaps(list) })).sort((a, b) => a.gaps - b.gaps || b.list.length - a.list.length)[0].list;
 }
 
+// Makes long names fit their tile. The rank and letters never move: first the name gets smaller, then the description
+// gives up its lines, and only a name that still doesn't fit is cut with "…".
+const NAME_TRIES = [[1, 9], [0.9, 9], [0.8, 9], [0.7, 9], [0.8, 1], [0.7, 1], [0.8, 0], [0.7, 0], [0.6, 0], [0.5, 0]]; // [name size, description lines]
+function fitNames(el) {
+  const names = [...el.querySelectorAll('.tile b')].filter((b) => b.offsetWidth);
+  names.forEach((b) => { b.removeAttribute('style'); b.classList.remove('cut'); b.nextElementSibling?.removeAttribute('style'); });
+  const big = (b) => b.parentElement.matches('.t3,.t4,.t5');
+  // Small tiles: a long name gets smaller, then takes a second line in the space below it.
+  // Read all sizes first, then write, so the browser doesn't lay the page out once per tile.
+  const long = names.filter((b) => !big(b) && b.scrollWidth > b.clientWidth).map((b) => {
+    const s = getComputedStyle(b), pad = parseFloat(s.paddingLeft) + parseFloat(s.paddingRight), size = parseFloat(s.fontSize);
+    return { b, size: Math.floor(size * (b.clientWidth - pad) / (b.scrollWidth - pad) * 4) / 4, line: s.lineHeight, height: b.offsetHeight + parseFloat(s.marginTop), tile: b.parentElement };
+  });
+  for (const { b, size, line, height } of long) {
+    b.style.fontSize = `${Math.max(11, size)}px`;
+    if (size >= 11) b.style.lineHeight = line;
+    // The negative margin keeps the name's old height, so the letters above stay where they are.
+    else Object.assign(b.style, { whiteSpace: 'normal', textWrap: 'balance', overflowWrap: 'anywhere', lineHeight: '12px', maxHeight: '24px', marginTop: '0', marginBottom: `${height - 24}px`, height: '24px' });
+  }
+  const twoLines = long.filter((x) => x.size < 11).map((x) => ({ ...x, ok: x.b.scrollHeight <= 25 && x.b.getBoundingClientRect().bottom <= x.tile.getBoundingClientRect().bottom - 2 }));
+  for (const { b, line, ok } of twoLines) if (!ok) { b.removeAttribute('style'); b.style.fontSize = '11px'; b.style.lineHeight = line; }
+  for (const b of names.filter(big)) {
+    const tile = b.parentElement, text = b.nextElementSibling?.matches('span') ? b.nextElementSibling : null;
+    const size = parseFloat(getComputedStyle(b).fontSize);
+    const lines = text ? +getComputedStyle(text).webkitLineClamp || 0 : 0;
+    const floor = tile.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tile).paddingBottom) + 1;
+    const top = b.previousElementSibling.getBoundingClientRect().bottom + 1;
+    const fits = () => b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().top >= top && b.offsetHeight <= parseFloat(getComputedStyle(b).lineHeight) * 2.2
+      && (text?.offsetHeight ? text : b).getBoundingClientRect().bottom <= floor;
+    const ok = NAME_TRIES.some(([scale, max]) => {
+      b.style.fontSize = `${Math.max(12, size * scale)}px`;
+      if (text) { text.style.webkitLineClamp = Math.min(lines, max) || 1; text.style.display = max ? '' : 'none'; }
+      return fits();
+    });
+    if (!ok) b.classList.add('cut');
+  }
+}
+
 let gridWatch;
 // Pass several lists to show the one that fits the screen best.
 function renderGrid(el, lists, none = 'No apps match.') {
@@ -215,7 +253,10 @@ function renderGrid(el, lists, none = 'No apps match.') {
         ${p.forSale ? '<em class="sale" title="For sale"></em>' : ''}</a>`).join('')
       + l.holes.map(({ r, c, w, h }, i) => (i || w < l.unit ? `<div class="hole" style="${at(r, c, w, h)}"></div>` : `<button class="hole" type="button" data-add style="${at(r, c, w, h)}" aria-label="List your app"><i>+</i><b>Your app</b></button>`)).join('');
     el.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
+    fitNames(el);
   };
+  // The web font can arrive later and is wider than the stand-in.
+  document.fonts?.ready.then(() => { if (el.isConnected) fitNames(el); });
   gridWatch?.disconnect();
   gridWatch = new ResizeObserver(draw);
   gridWatch.observe(el);
