@@ -78,14 +78,17 @@ function renderNav() {
     ${u ? '<a class="small" href="/auth/logout">Sign out</a>' : CFG.signIn ? `<button class="small" type="button" data-signin>${signInLabel()}</button>` : ''}</div>
     <div class="acts">${u ? '<a class="btn ghost big" href="/auth/logout">Sign out</a>'
       : CFG.signIn ? `<button class="btn ghost big" type="button" title="${signInLabel()}" data-signin>Sign in</button>` : ''}<button class="btn em" id="add" type="button">List <span class="big">your</span> app</button>
-      <button id="menu" type="button" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="30" fill="none" stroke="currentColor" stroke-width="3"><path d="M2 5h20M2 12h20M2 19h20"/></svg></button></div>`;
+      <button id="menu" type="button" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="30" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><path class="bars" d="M2 5h20M2 12h20M2 19h20"/><path class="x" d="m4 4 16 16M20 4 4 20"/></svg></button></div>`;
   $('#tabs').innerHTML = TABS.map(([h, n, d]) => `<a href="${h}" data-nav><svg viewBox="0 0 24 24" width="26" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">${d}</svg>${n}</a>`).join('');
-  $('#add').onclick = openSubmit;
+  $('#add').onclick = () => { setMenu(false); openSubmit(); };
   $('#menu').onclick = () => setMenu(!$('.top').classList.contains('open'));
   document.querySelectorAll('[data-signin]').forEach((b) => b.onclick = () => signIn());
   markTab();
 }
 function setMenu(open) { $('.top').classList.toggle('open', open); $('#menu')?.setAttribute('aria-expanded', open); }
+// A tap anywhere outside the open menu closes it, and so does Escape.
+document.addEventListener('click', (e) => { if (!e.target.closest('#nav')) setMenu(false); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setMenu(false); });
 function markTab() {
   document.querySelectorAll('#nav .links a,#tabs a').forEach((a) => (a.getAttribute('href') === location.pathname ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
 }
@@ -93,7 +96,6 @@ function markTab() {
 // ---------- tiles ----------
 // Color says what kind of app it is; size says how much engagement it earned.
 const pathFor = (p) => esc(p.path || '/p/' + p.slug);
-const iconImg = (p) => (p.icon ? `<img src="${esc(p.icon)}" alt="" loading="lazy" onerror="this.remove()">` : '');
 
 const symbol = (p) => esc(p.symbol || pickSymbol(p.name));
 
@@ -164,7 +166,7 @@ function renderGrid(el, list, none = 'No apps match.') {
     el.classList.toggle('phone', phone);
     el.innerHTML = l.placed.map(({ p, r, c, w, h }) => `<a class="tile t${p.tier || 1}" style="background:${catColor(p.category)};${at(r, c, w, h)}" href="${pathFor(p)}" data-tile="${esc(p.slug)}" data-nav
         aria-label="${esc(p.name)}, ${esc(p.category || '')}${p.gpi > 0 ? `, rank ${p.rank}` : ''}">
-        ${p.rank ? `<em class="rank">#${p.rank}</em>` : ''}${p.tier >= 3 ? iconImg(p) : ''}<i>${symbol(p)}</i><b>${esc(p.name)}</b>${p.tier >= 2 ? `<span>${esc(p.tagline || '')}</span>` : ''}
+        ${p.rank ? `<em class="rank">#${p.rank}</em>` : ''}<i>${symbol(p)}</i><b>${esc(p.name)}</b>${p.tier >= 2 ? `<span>${esc(p.tagline || '')}</span>` : ''}
         ${p.forSale ? '<em class="sale" title="For sale"></em>' : ''}</a>`).join('')
       + l.holes.map(({ r, c, w, h }, i) => (i || w < l.unit ? `<div class="hole" style="${at(r, c, w, h)}"></div>` : `<button class="hole" type="button" data-add style="${at(r, c, w, h)}" aria-label="List your app"><i>+</i><b>Your app</b></button>`)).join('');
     el.querySelectorAll('[data-add]').forEach((b) => b.onclick = openSubmit);
@@ -401,7 +403,7 @@ async function viewProfile(slug) {
     ${place && p.city ? `<p class="crumbs"><a href="/">Home</a> › <a href="/${esc(p.city)}">${esc(CFG.cities[p.city]?.name || '')}</a> › <a href="/${esc(p.city)}/${esc(p.cat)}" data-nav>${esc(CFG.cats[p.cat]?.name || '')}</a></p>` : ''}
     <div class="profile">
       <div>
-        <div class="phead" style="background:${catColor(p.category)}">${p.icon ? `<img class="ic" src="${esc(p.icon)}" alt="" onerror="this.remove()">` : ''}
+        <div class="phead" style="background:${catColor(p.category)}"><i class="ic" aria-hidden="true">${symbol(p)}</i>
           <div><h1>${esc(p.name)}</h1><p>${esc(p.tagline || p.host)}</p></div></div>
         <div class="stats">
           <div><strong>${p.fresh ? 'New' : '#' + (p.rank ?? '–')}</strong><small>${p.fresh ? 'In the launch lane' : place && p.cat ? `of ${p.totalProjects} ${esc(CFG.cats[p.cat]?.noun || '')}` : `Rank of ${p.totalProjects}`}</small></div>
