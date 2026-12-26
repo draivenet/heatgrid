@@ -6,7 +6,13 @@ const repo = (o = {}) => ({ full_name: 'ann/cookable', name: 'cookable', homepag
 
 test('keeps apps a visitor can try', () => {
   assert.deepEqual(candidate(repo()), { host: 'cookable.app', url: 'https://www.cookable.app/', repo: 'ann/cookable' });
-  assert.equal(candidate(repo({ homepage: 'https://ann.github.io/cookable/' })).host, 'ann.github.io');
+  assert.equal(candidate(repo({ homepage: 'https://cookable.dev' })).host, 'cookable.dev');
+  assert.equal(candidate(repo({ homepage: 'https://cookable.ann.dev' })).host, 'cookable.ann.dev');
+});
+
+test('drops apps on free hosting', () => {
+  for (const h of ['ann.github.io/cookable', 'cookable.vercel.app', 'cookable.netlify.app', 'cookable.pages.dev', 'cookable.ann.workers.dev', 'cookable.lovable.app'])
+    assert.equal(candidate(repo({ homepage: `https://${h}` })), null, h);
 });
 
 test('drops code, stores, previews, developer tools and repos without a site', () => {

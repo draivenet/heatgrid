@@ -1,0 +1,23 @@
+-- The finder now takes only apps on real domains. Drop the unchecked ones on free hosting.
+DELETE FROM finds WHERE status = 'new' AND (
+  host LIKE '%.github.io'
+  OR host LIKE '%.gitlab.io'
+  OR host LIKE '%.vercel.app'
+  OR host LIKE '%.netlify.app'
+  OR host LIKE '%.pages.dev'
+  OR host LIKE '%.workers.dev'
+  OR host LIKE '%.web.app'
+  OR host LIKE '%.firebaseapp.com'
+  OR host LIKE '%.run.app'
+  OR host LIKE '%.lovable.app'
+  OR host LIKE '%.replit.app'
+  OR host LIKE '%.onrender.com'
+  OR host LIKE '%.railway.app'
+  OR host LIKE '%.fly.dev'
+  OR host LIKE '%.herokuapp.com'
+  OR host LIKE '%.streamlit.app'
+  OR host LIKE '%.hf.space'
+  OR host LIKE '%.base44.app'
+  OR host LIKE '%.manus.space'
+  OR host LIKE '%.surge.sh'
+);

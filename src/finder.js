@@ -13,6 +13,8 @@ export const TOPICS = ['vibe-coded', 'vibecoded', 'vibe-coding', 'vibecoding', '
 
 // Addresses that are never the app itself: code, packages, documents, stores, social and preview links.
 const NOT_AN_APP = /(^|\.)(github\.com|gitlab\.com|npmjs\.com|pypi\.org|crates\.io|readthedocs\.io|marketplace\.visualstudio\.com|chromewebstore\.google\.com|chrome\.google\.com|play\.google\.com|apps\.apple\.com|docs\.google\.com|drive\.google\.com|sites\.google\.com|huggingface\.co|hub\.docker\.com|arxiv\.org|youtube\.com|youtu\.be|x\.com|twitter\.com|linkedin\.com|instagram\.com|facebook\.com|reddit\.com|medium\.com|dev\.to|substack\.com|discord\.gg|discord\.com|t\.me|ko-fi\.com|patreon\.com|gumroad\.com|itch\.io|steamcommunity\.com|curseforge\.com|modrinth\.com|f-droid\.org|thunderstore\.io|atomgit\.com|gitcode\.com|lovable\.dev|v0\.app|replit\.com|bolt\.new|claude\.ai|chatgpt\.com)$/;
+// Free hosting: the maker has no domain of their own. Such apps can still be listed by their makers.
+const FREE_HOST = /(^|\.)(github\.io|gitlab\.io|codeberg\.page|vercel\.app|now\.sh|netlify\.app|netlify\.com|pages\.dev|workers\.dev|web\.app|firebaseapp\.com|run\.app|lovable\.app|lovableproject\.com|bolt\.host|replit\.app|repl\.co|replit\.dev|base44\.app|manus\.space|onrender\.com|railway\.app|fly\.dev|herokuapp\.com|surge\.sh|glitch\.me|streamlit\.app|hf\.space|deno\.dev|deno\.net|val\.run|azurewebsites\.net|azurestaticapps\.net|amplifyapp\.com|cloudfront\.net|amazonaws\.com|chatgpt\.site|claude\.site|neocities\.org|tiiny\.site|framer\.app|framer\.website|webflow\.io|wixsite\.com|wordpress\.com|blogspot\.com|notion\.site|carrd\.co|is-a\.dev|js\.org|eu\.org|duckdns\.org|ts\.net|ngrok\.app|ngrok-free\.app)$/;
 const PREVIEW = /^(docs?|blog|api|id-preview--.*)\./;
 // Projects for developers, collections, portfolios and coursework rather than something a visitor can use.
 const NOT_FOR_VISITORS = /\b(mcp|sdks?|cli|api|framework|librar(y|ies)|boilerplate|templates?|starter|plugins?|extension|middleware|awesome|curated|agents?|skills?|prompts?|benchmark|dataset|tutorials?|courses?|workshop|bootcamp|assignment|homework|hackathon|portfolio|landing page|checklist|proxy|jailbreak|exploit|cheats?|iptv|emulator|casino|betting|airdrop|token|trading bot|self-hosted|(game |physics |rendering )?engine|compiler|(programming|scripting) language|dsl|toolkit|toolchain|design system|ide|harness|gateway|llms?|codex|claude code|cursor|supabase|terminal|tui|repositor(y|ies)|codebase|devops|kubernetes|docker|linux kernel|mod for|mods|vibe[ -]?cod(ing|ers?)|developers?|devs)\b/i;
@@ -24,7 +26,7 @@ export function candidate(r) {
   const about = String(r.description || '').trim();
   if (!url || about.length < 20) return null;
   const host = new URL(url).hostname.replace(/^www\./, '');
-  if (NOT_AN_APP.test(host) || PREVIEW.test(host)) return null;
+  if (NOT_AN_APP.test(host) || FREE_HOST.test(host) || PREVIEW.test(host)) return null;
   // Topics are left out: makers of real apps also tag the tools they used, such as "mcp" or "claude-code".
   if (NOT_FOR_VISITORS.test(`${String(r.name || '').replace(/[-_.]/g, ' ')} ${about}`)) return null;
   return { host, url, repo: String(r.full_name) };
@@ -100,6 +102,7 @@ export async function finderStep(env, t, deps) {
   if ((meta.description || '').length < 20) return close('skipped', 'The site has no description of itself');
   const host = new URL(meta.url).hostname.replace(/^www\./, '');
   if (NOT_AN_APP.test(host)) return close('skipped', 'The address leads to another kind of site');
+  if (FREE_HOST.test(host)) return close('skipped', 'On free hosting, not its own domain');
   if (await db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(host).first()) return close('skipped', 'Already listed');
   const review = await deps.review(host, meta);
   if (review.later) return { step: 'check', host: f.host, status: 'new', reason: review.reason }; // no allowance left; stays in the queue

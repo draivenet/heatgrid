@@ -31,7 +31,7 @@ Genuineness = account trust × human check × independence from the maker. Decay
 
 ### App finder
 
-`src/finder.js` finds small AI-built apps on GitHub, through its official search API: projects whose makers tagged them `vibe-coded`, `lovable` and similar, with 1 to 300 stars and a website. It is off until an admin switches it on in `/admin`, either with approval for each app or live after the AI check.
+`src/finder.js` finds small AI-built apps on GitHub, through its official search API: projects whose makers tagged them `vibe-coded`, `lovable` and similar, with 1 to 300 stars and a website on a real domain, not free hosting such as `vercel.app` or `github.io`. It is off until an admin switches it on in `/admin`, either with approval for each app or live after the AI check.
 
 It runs at minute 37 of each hour and takes one step: one search, or one check. It uses at most 10 of the 25 daily AI checks, and each site is looked at once. We store the site and project address, never anything about the maker, and nobody is contacted.
 

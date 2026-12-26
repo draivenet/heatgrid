@@ -99,7 +99,7 @@ function activityTable(p) {
 }
 
 const faqApps = (brand) => [
-  [`Which apps belong on ${brand}?`, `${brand} is the home for indie apps built with AI: apps made by one person or a small team, with AI doing some or all of the coding. While the grid is young, it also shows some well-known AI tools added from public information. Being listed does not mean those were made with AI.`],
+  [`Which apps belong on ${brand}?`, `${brand} is the home for indie apps built with AI: apps made by one person or a small team, with AI doing some or all of the coding.`],
   ['How is this grid ranked?', `${brand} ranks every app by its Genuine Popularity Index: real people visiting, sharing, saving and coming back over the last 30 days, weighted by how genuine each person looks. Tile size follows rank, and placement cannot be bought.`],
   ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days.'],
   ['How do I list my app?', `Paste its website address. Listing is free. Some apps were added by ${brand} from public information and are marked as not yet claimed; their makers can claim or remove them.`],
@@ -293,7 +293,7 @@ Place data © OpenStreetMap contributors, available under the Open Database Lice
 ` : '';
   return `# ${brand}
 
-> ${brand} is the home for indie apps built with AI. While the grid is young, it also shows some well-known AI tools, which were not necessarily made with AI. Every app holds a tile on the grid, and real engagement (people visiting, sharing, saving and coming back over the last 30 days) decides how big it is. Recalculated hourly. Placement is never sold.
+> ${brand} is the home for indie apps built with AI. Every app holds a tile on the grid, and real engagement (people visiting, sharing, saving and coming back over the last 30 days) decides how big it is. Recalculated hourly. Placement is never sold.
 
 Each app has a stable page at ${origin}/p/<slug> with its description, rank and schema.org data. Apps marked "not yet claimed" were added from public information and can be claimed by their makers.
 
