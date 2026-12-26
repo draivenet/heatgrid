@@ -29,9 +29,17 @@ Runs entirely on Cloudflare's free tier: one Worker (API + static assets), a D1 
 
 Genuineness = account trust × human check × independence from the maker. Decay halves every 7 days. Caps: 8 points per person per project, 40% per source, and spikes from new accounts are held for review. Rank percentiles set tile size (hero 1%, large 4%, medium 10%, wide 20%, pixel the rest); new listings spend 72 hours in the launch lane.
 
+### App finder
+
+`src/finder.js` finds small AI-built apps on GitHub, through its official search API: projects whose makers tagged them `vibe-coded`, `lovable` and similar, with 1 to 300 stars and a website. It is off until an admin switches it on in `/admin`, either with approval for each app or live after the AI check.
+
+It runs at minute 37 of each hour and takes one step: one search, or one check. It uses at most 10 of the 25 daily AI checks, and each site is looked at once. We store the site and project address, never anything about the maker, and nobody is contacted.
+
+Makers can claim or remove an unclaimed listing on its page. Proof is a meta tag on their site, or signing in as the GitHub account behind a `<name>.github.io` address. A removed listing (`status = 'withdrawn'`) is never added again.
+
 ### Spam check
 
-Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 25 checks a day, about a fifth of the free allowance this Cloudflare account shares with its other projects. Sites beyond that wait for approval.
+Every submitted site is checked before it goes live (`src/review.js`): a few fixed rules, then a Workers AI model that reads the page. Only a clear "ok" is published. Everything else, including AI errors, waits in `/admin` for Approve or Reject. `/api/waiting` returns two numbers for a daily reminder: apps waiting, and submitted apps listed in the last day. The same call picks the category; keyword matching is the fallback. The Worker stops asking the AI after 25 checks a day, about a fifth of the free allowance this Cloudflare account shares with its other projects. Sites beyond that wait for approval.
 
 Listing needs a signed-in account as well as the human check.
 
