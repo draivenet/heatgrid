@@ -101,7 +101,7 @@ function activityTable(p) {
 const faqApps = (brand) => [
   ['How is this grid ranked?', `${brand} ranks every app by its Genuine Popularity Index: real people visiting, sharing, saving and coming back over the last 30 days, weighted by how genuine each person looks. Tile size follows rank, and placement cannot be bought.`],
   ['How often does the ranking update?', 'Every hour. Each action loses half its weight every 7 days.'],
-  ['How do I list my app?', `Paste its website address. Listing is free. Some apps were added by ${brand} from public information and are marked as not yet claimed; their makers can claim them.`],
+  ['How do I list my app?', `Paste its website address. Listing is free. Some apps were added by ${brand} from public information and are marked as not yet claimed; their makers can claim or remove them.`],
 ];
 const faq = (brand, noun, cityName) => (noun === 'AI-built apps' ? faqApps(brand) : [
   [`How are these ${noun} ranked?`, `${brand} ranks each place by its Genuine Popularity Index: what real people did in the last 30 days, such as calling, asking for directions, opening the menu, sharing, saving and coming back. Each action is weighted by how genuine the person looks, and placement cannot be bought.`],
@@ -215,8 +215,10 @@ export function privacyHtml(brand, contact) {
 <h2>When you use the site</h2>
 <ul><li>We record opens, clicks, shares, votes and saves on each app, with a random visitor ID, a scrambled form of your internet address, your network provider's number and the site you came from. This stops people from inflating a ranking.</li>
 <li>We use only the cookies the site needs: the visitor ID, your sign-in, and a note that you passed the human check. Sign-in lasts 30 days.</li></ul>
+<h2>If we added your app</h2>
+<p>Some apps are listed from public information: the app's own page, and the public GitHub project that links to it. We keep the addresses of both and never write to makers. If an app is yours, its page here has buttons to claim it or remove it.${contact ? ` You can also write to <a href="mailto:${esc(contact)}">${esc(contact)}</a>.` : ''}</p>
 <h2>Who helps run it</h2>
-<p>Cloudflare hosts the site and its database and runs the human check. An AI model at Cloudflare reads the public page of each app that is submitted. Fonts load from Google Fonts. We don't pass your account details to anyone else.</p>
+<p>Cloudflare hosts the site and its database and runs the human check. An AI model at Cloudflare reads the public page of each app that is submitted or that we add. Fonts load from Google Fonts. We don't pass your account details to anyone else.</p>
 <h2>Seeing or deleting your data</h2>
 <p>${contact ? `Write to <a href="mailto:${esc(contact)}">${esc(contact)}</a> and we will send you or delete what we hold about you.` : 'You can ask us to send you or delete what we hold about you.'} You can also remove ${esc(brand)} at any time in your <a href="https://myaccount.google.com/connections" rel="noopener">Google</a> or <a href="https://github.com/settings/applications" rel="noopener">GitHub</a> settings.</p></article>`;
 }

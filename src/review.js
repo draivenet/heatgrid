@@ -34,6 +34,10 @@ Examples:
 {"address":"greenleaf-shoes.com","name":"Greenleaf","description":"Comfortable shoes, free shipping","page_text":"Men Women Sale"} -> {"reason":"A shoe shop, not software.","verdict":"unsure","category":"Other"}
 {"address":"megawin77.net","name":"MegaWin","description":"Best odds and a welcome bonus","page_text":"Bet now"} -> {"reason":"A betting site.","verdict":"spam","category":"Other"}`;
 
+const FOUND = `
+
+This site was not submitted by its maker. It was found automatically, so be stricter: answer "ok" only when an ordinary visitor can open or download it and use it. Portfolios, brochure pages for one local business, developer documentation, class exercises, unofficial copies of a well-known product, medical treatment or drug advice, and anything for getting around paywalls or copyright are "unsure".`;
+
 // Obvious cases that need no AI, matched on the site's name, address and description only.
 const BLOCKED = /\b(casino|sportsbook|slot gacor|judi|togel|escorts?|porn|xxx|viagra|cialis|buy (followers|backlinks|likes)|onlyfans leaks?)\b/i;
 // Page text that tries to steer the reviewer.
@@ -75,15 +79,17 @@ async function takeCheck(db, t) {
 }
 
 // -> { ok, reason, category? }. category is missing when the AI gave no usable one. site: { host, name, description, text }
-export async function reviewSite(env, site, t = Date.now()) {
+// later: true means the check could not run now, so the answer says nothing about the site.
+// found: true is for sites the finder picked up; nobody asked to list them, so the bar is higher.
+export async function reviewSite(env, site, t = Date.now(), { found = false } = {}) {
   const rule = ruleCheck(site);
   if (rule) return { ok: false, reason: rule };
-  if (!env.AI) return { ok: false, reason: 'The AI check is not set up' };
-  if (!(await takeCheck(env.DB, t))) return { ok: false, reason: "Today's free AI checks are used up" };
+  if (!env.AI) return { ok: false, later: true, reason: 'The AI check is not set up' };
+  if (!(await takeCheck(env.DB, t))) return { ok: false, later: true, reason: "Today's free AI checks are used up" };
   try {
     const data = { address: site.host, name: cut(site.name, 100), description: cut(site.description, 600), page_text: cut(site.text, 3000) };
     const call = env.AI.run(MODEL, {
-      messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: JSON.stringify(data) }],
+      messages: [{ role: 'system', content: found ? SYSTEM + FOUND : SYSTEM }, { role: 'user', content: JSON.stringify(data) }],
       response_format: { type: 'json_schema', json_schema: {
         type: 'object',
         properties: { reason: { type: 'string' }, verdict: { type: 'string', enum: VERDICTS }, category: { type: 'string', enum: CATEGORIES } },
@@ -99,6 +105,6 @@ export async function reviewSite(env, site, t = Date.now()) {
     return { ok: v.verdict === 'ok', category: v.verdict === 'ok' ? v.category : null, reason: v.reason || (v.verdict === 'ok' ? 'Looks like a real project' : `The AI answered "${v.verdict}"`) };
   } catch (e) {
     console.error('ai review failed', e?.message || e);
-    return { ok: false, reason: 'The AI check was unavailable' };
+    return { ok: false, later: true, reason: 'The AI check was unavailable' };
   }
 }

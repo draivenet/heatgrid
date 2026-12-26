@@ -6,6 +6,7 @@ import {
   cityHtml, cityHead, homeHtml, homeHead, methodologyHtml, privacyHtml, rankReason, placeSummary, leaders, activityOf,
 } from './seo.js';
 import { reviewSite, CATEGORIES } from './review.js';
+import { finderStep, finderMode, setFinderMode, MODES, DAILY_FINDS } from './finder.js';
 import { CITIES, CATS, nicheSlug, placePath, overpassQuery, placeFromOsm, samePlace, hoursText } from './local.js';
 import { picture, readParts } from './picture.js';
 import { safeNext, isAdminUser, googleAuthUrl, readGoogleToken } from './signin.js';
@@ -422,6 +423,7 @@ async function apiSubmit(ctx, waitUntil) {
     const x = await ctx.env.DB.prepare('SELECT slug, status FROM projects WHERE host = ?').bind(host).first();
     if (!x) return null;
     if (x.status === 'live') return json({ error: 'This site is already listed', slug: x.slug }, 409);
+    if (x.status === 'withdrawn') return err(409, `This listing was taken down by its maker.${ctx.env.CONTACT_EMAIL ? ` Is it yours? Write to ${ctx.env.CONTACT_EMAIL} to bring it back.` : ''}`);
     return err(409, x.status === 'pending' ? 'This site is already waiting for a quick look' : "This site can't be listed");
   };
   const before = await listed();
@@ -446,7 +448,7 @@ async function apiSubmit(ctx, waitUntil) {
   const review = await reviewSite(ctx.env, siteForReview(host, meta));
   const category = review.category || guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`);
   let slug = slugify(name);
-  if (await ctx.env.DB.prepare('SELECT 1 FROM projects WHERE slug = ?').bind(slug).first()) slug = `${slug}-${rand(2)}`;
+  if (await ctx.env.DB.prepare('SELECT 1 FROM projects WHERE slug = ?1 UNION SELECT 1 FROM old_slugs WHERE slug = ?1').bind(slug).first()) slug = `${slug}-${rand(2)}`;
   const niche = body.niche && /^[a-z0-9-]{2,30}$/.test(body.niche)
     ? (await ctx.env.DB.prepare('SELECT slug FROM niches WHERE slug = ?').bind(body.niche).first())?.slug ?? null
     : ctx.niche;
@@ -464,11 +466,16 @@ async function apiSubmit(ctx, waitUntil) {
   return json({ ok: true, slug, name, category });
 }
 
-async function apiUpdateProject(ctx, slug) {
+async function apiUpdateProject(ctx, slug, waitUntil) {
   const p = await projectBySlug(ctx.env, slug);
   if (!p) return err(404, 'Project not found');
   if (!ctx.user || (ctx.user.id !== p.maker_id && !ctx.user.is_admin)) return err(403, 'Only the maker can edit this');
   const b = await readBody(ctx.req);
+  if (b.remove === true) {
+    await withdraw(ctx, p);
+    waitUntil(rebuild(ctx.env));
+    return json({ ok: true, removed: true });
+  }
   const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 60) : p.name;
   const tagline = typeof b.tagline === 'string' ? b.tagline.trim().slice(0, 140) : p.tagline;
   // New wording goes through the same check, so an approved listing can't be turned into an ad later.
@@ -531,9 +538,42 @@ async function apiAdmin(ctx, path, waitUntil) {
     ).bind(now()).all()).results;
     const pending = (await db.prepare("SELECT slug, name, url, host, tagline, review_reason reason, created_at FROM projects WHERE status = 'pending' ORDER BY created_at LIMIT 100").all()).results;
     const latest = (await db.prepare('SELECT slug, name, host, status, gpi, created_at FROM projects ORDER BY created_at DESC LIMIT 50').all()).results;
-    return json({ held, latest, pending });
+    const finds = (await db.prepare("SELECT host, repo, status, reason, checked_at FROM finds WHERE checked_at IS NOT NULL ORDER BY checked_at DESC LIMIT 20").all()).results;
+    const queue = (await db.prepare("SELECT COUNT(*) n FROM finds WHERE status = 'new'").first()).n;
+    return json({ held, latest, pending, finder: { mode: await finderMode(db), perDay: DAILY_FINDS, queue, finds } });
+  }
+  if (path === '/api/admin/listing' && ctx.req.method === 'GET') {
+    const p = await listingFor(db, ctx.url.searchParams.get('q'));
+    return p ? json({ slug: p.slug, host: p.host, name: p.name, tagline: p.tagline || '', description: p.description || '', category: p.category, status: p.status }) : err(404, 'No listing with that address');
   }
   const b = await readBody(ctx.req);
+  if (path === '/api/admin/edit' && ctx.req.method === 'POST') {
+    const p = await listingFor(db, b.slug);
+    if (!p) return err(404, 'Project not found');
+    const text = (v, old, n) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : old);
+    const name = text(b.name, p.name, 60) || p.name;
+    let slug = p.slug;
+    if (typeof b.newSlug === 'string' && b.newSlug.trim() && b.newSlug.trim() !== p.slug) {
+      slug = b.newSlug.trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$/.test(slug)) return err(400, 'Use 2 to 40 small letters, numbers and dashes for the address');
+      if (await db.prepare('SELECT 1 FROM projects WHERE slug = ?1 UNION SELECT 1 FROM old_slugs WHERE slug = ?1 AND project_id != ?2').bind(slug, p.id).first()) return err(409, 'That address is taken');
+    }
+    await db.batch([
+      db.prepare('UPDATE projects SET name = ?, tagline = ?, description = ?, category = ?, slug = ? WHERE id = ?')
+        .bind(name, text(b.tagline, p.tagline, 140), text(b.description, p.description, 600), CATEGORIES.includes(b.category) ? b.category : p.category, slug, p.id),
+      ...(slug === p.slug ? [] : [
+        db.prepare('DELETE FROM old_slugs WHERE slug = ?').bind(slug),
+        db.prepare('INSERT OR REPLACE INTO old_slugs (slug, project_id) VALUES (?, ?)').bind(p.slug, p.id),
+      ]),
+    ]);
+    waitUntil(rebuild(ctx.env));
+    return json({ ok: true, slug });
+  }
+  if (path === '/api/admin/finder' && ctx.req.method === 'POST') {
+    if (!MODES.includes(b.mode)) return err(400, 'Unknown setting');
+    await setFinderMode(db, b.mode);
+    return json({ ok: true, mode: b.mode });
+  }
   if (path === '/api/admin/held' && ctx.req.method === 'POST') {
     const p = await db.prepare('SELECT id FROM projects WHERE slug = ?').bind(b.slug).first();
     if (!p) return err(404, 'Project not found');
@@ -549,6 +589,7 @@ async function apiAdmin(ctx, path, waitUntil) {
       return r.meta.changes ? json({ ok: true }) : err(409, 'Only sites that never went live can be removed');
     }
     const status = ['hidden', 'rejected'].includes(b.status) ? b.status : 'live';
+    if ((await db.prepare('SELECT status FROM projects WHERE slug = ?').bind(b.slug).first())?.status === 'withdrawn') return err(409, 'Its maker took this listing down');
     // A site that waited for approval still gets its full 72 hours in the launch lane.
     await db.prepare("UPDATE projects SET created_at = CASE WHEN status = 'pending' AND ?1 = 'live' THEN ?2 ELSE created_at END, status = ?1 WHERE slug = ?3")
       .bind(status, now(), b.slug).run();
@@ -617,18 +658,34 @@ async function apiAdmin(ctx, path, waitUntil) {
 }
 
 // ---------- claiming a preloaded listing ----------
-async function apiClaim(ctx, slug, verify) {
+// Takes a listing down for good. The row stays so that the finder and imports never add the site again.
+async function withdraw(ctx, p) {
+  await ctx.env.DB.prepare("UPDATE projects SET status = 'withdrawn', claim_code = NULL WHERE id = ?").bind(p.id).run();
+}
+
+// A site at <name>.github.io belongs to the GitHub account of that name, so signing in as it is proof enough.
+const ownsGithubPage = (user, host) => !!user.github_id && !!user.login && host === `${user.login.toLowerCase()}.github.io`;
+
+// Claims a listing, or takes it down with { remove: true }. Both need the same proof that the site is theirs.
+async function apiClaim(ctx, slug, verify, waitUntil) {
   if (!ctx.user) return err(401, 'Sign in to claim a listing');
+  const { remove } = await readBody(ctx.req);
   const p = await projectBySlug(ctx.env, slug);
   if (!p) return err(404, 'Project not found');
   if (p.claimed) return err(409, 'This listing is already managed by its owner');
   if (p.kind === 'place' && p.host.startsWith('place-')) return err(400, 'Places without a website are claimed by contacting us for now');
-  // Submitted from this browser before signing in: same person, no tag needed.
-  if (p.submitted && p.submit_visitor === ctx.visitorId) {
+  const finish = async () => {
+    if (remove === true) {
+      await withdraw(ctx, p);
+      waitUntil(rebuild(ctx.env));
+      return json({ ok: true, removed: true });
+    }
     await ctx.env.DB.prepare('UPDATE projects SET maker_id = ?, claimed = 1, claim_code = NULL WHERE id = ?').bind(ctx.user.id, p.id).run();
     await markMaker(ctx);
     return json({ ok: true, claimed: true });
-  }
+  };
+  // Submitted from this browser before signing in: same person, no tag needed.
+  if ((p.submitted && p.submit_visitor === ctx.visitorId) || ownsGithubPage(ctx.user, p.host)) return finish();
   let code = p.claim_code;
   if (!code) {
     code = 'hg-' + rand(8);
@@ -639,15 +696,34 @@ async function apiClaim(ctx, slug, verify) {
   const meta = await readSiteMeta(p.url);
   if (!meta.ok) return err(422, meta.error);
   if (meta.claim !== code) return err(422, `We couldn't find ${tag} on ${p.url} yet.`);
-  await ctx.env.DB.prepare('UPDATE projects SET maker_id = ?, claimed = 1, claim_code = NULL WHERE id = ?').bind(ctx.user.id, p.id).run();
-  await markMaker(ctx);
-  return json({ ok: true });
+  return finish();
 }
+
+// A listing by its Comuna address or its website address, whatever its status.
+async function listingFor(db, q) {
+  const s = String(q || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/^comuna\.si\/p\//, '').replace(/\/.*$/, '');
+  return s ? db.prepare('SELECT * FROM projects WHERE slug = ?1 OR host = ?1 ORDER BY slug = ?1 DESC LIMIT 1').bind(s).first() : null;
+}
+
+// ---------- the finder's side of listing ----------
+const runFinder = (env) => finderStep(env, now(), {
+  readSiteMeta,
+  review: (host, meta) => reviewSite(env, siteForReview(host, meta), now(), { found: true }),
+  list: async (f, meta, review, live) => {
+    const name = (meta.name || f.host.split('.')[0]).slice(0, 60);
+    await env.DB.prepare(
+      `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, maker_id, webhook_secret, color, created_at, claimed, status, review_reason, sources)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+    ).bind(await uniqueSlug(env.DB, name), meta.url, f.host, name, shorten(meta.description, 140), shorten(meta.description, 600), meta.icon, meta.image,
+      review.category || guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`), SYSTEM_USER, rand(16), colorFor(f.host), now(),
+      live ? 'live' : 'pending', live ? review.reason : `Found on GitHub (${f.repo}). ${review.reason}`, JSON.stringify([meta.url, `https://github.com/${f.repo}`])).run();
+  },
+});
 
 // ---------- admin bulk import of preloaded listings ----------
 async function uniqueSlug(db, name) {
   let slug = slugify(name);
-  while (await db.prepare('SELECT 1 FROM projects WHERE slug = ?').bind(slug).first()) slug = `${slugify(name).slice(0, 34)}-${rand(2)}`;
+  while (await db.prepare('SELECT 1 FROM projects WHERE slug = ?1 UNION SELECT 1 FROM old_slugs WHERE slug = ?1').bind(slug).first()) slug = `${slugify(name).slice(0, 34)}-${rand(2)}`;
   return slug;
 }
 
@@ -1231,7 +1307,7 @@ export default {
       else if (path === '/api/human' && req.method === 'POST') res = await apiHuman(ctx);
       else if (path === '/api/submit' && req.method === 'POST') res = await apiSubmit(ctx, waitUntil);
       else if (path.startsWith('/api/admin/')) res = await apiAdmin(ctx, path, waitUntil);
-      else if ((m = path.match(/^\/api\/project\/([a-z0-9-]+)$/))) res = req.method === 'POST' ? await apiUpdateProject(ctx, m[1]) : await apiProject(ctx, m[1]);
+      else if ((m = path.match(/^\/api\/project\/([a-z0-9-]+)$/))) res = req.method === 'POST' ? await apiUpdateProject(ctx, m[1], waitUntil) : await apiProject(ctx, m[1]);
       else if ((m = path.match(/^\/api\/view\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiView(ctx, m[1]);
       else if ((m = path.match(/^\/api\/arrive\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiArrive(ctx, m[1]);
       else if ((m = path.match(/^\/api\/share\/([a-z0-9-]+)$/)) && req.method === 'POST') res = await apiShare(ctx, m[1]);
@@ -1244,14 +1320,15 @@ export default {
       else if ((m = path.match(/^\/p\/([a-z0-9-]+)\/?$/))) {
         const p = await projectBySlug(env, m[1]);
         const n = p && await nicheOf(env, p.niche);
-        res = n?.city ? Response.redirect(`${url.origin}${pathOf(p, n)}${url.search}`, 301) : await profilePage(ctx, m[1]);
+        const moved = !p && await env.DB.prepare("SELECT p.slug FROM old_slugs o JOIN projects p ON p.id = o.project_id WHERE o.slug = ? AND p.status = 'live'").bind(m[1]).first();
+        res = moved ? Response.redirect(`${url.origin}/p/${moved.slug}${url.search}`, 301) : n?.city ? Response.redirect(`${url.origin}${pathOf(p, n)}${url.search}`, 301) : await profilePage(ctx, m[1]);
       }
       else if ((m = path.match(/^\/n\/([a-z0-9-]+)\/?$/)) && (await nicheOf(env, m[1]))?.city) {
         const n = await nicheOf(env, m[1]);
         res = Response.redirect(`${url.origin}/${n.city}/${n.category}`, 301);
       }
       else if ((m = path.match(/^\/n\/([a-z0-9-]+)\/?$/))) res = await listPage(ctx, m[1]);
-      else if ((m = path.match(/^\/api\/claim\/([a-z0-9-]+)(\/verify)?$/)) && req.method === 'POST') res = await apiClaim(ctx, m[1], !!m[2]);
+      else if ((m = path.match(/^\/api\/claim\/([a-z0-9-]+)(\/verify)?$/)) && req.method === 'POST') res = await apiClaim(ctx, m[1], !!m[2], waitUntil);
       else if (path.startsWith('/auth/')) res = await auth(ctx, path);
       else res = err(404, 'Not found');
     } catch (e) {
@@ -1260,7 +1337,12 @@ export default {
     }
     return finish(ctx, res);
   },
+  // Minute 7: rescore. Minute 37: one finder step. Separate runs, because each has its own 10 ms of CPU on the free plan.
   async scheduled(event, env, ectx) {
+    if (new Date(event.scheduledTime).getUTCMinutes() === 37) {
+      ectx.waitUntil(runFinder(env).then((r) => console.log('finder', JSON.stringify(r))));
+      return;
+    }
     ectx.waitUntil(rebuild(env).then((r) => console.log('rescored', JSON.stringify(r))));
   },
 };

@@ -466,7 +466,7 @@ async function viewProfile(slug) {
           ${p.osm ? `<p class="muted">Data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). <a href="https://www.openstreetmap.org/${esc(p.osm)}" target="_blank" rel="noopener">Fix it on OpenStreetMap</a>.</p>` : ''}</div>` : ''}
         ${p.sources.length ? `<p class="muted">Sources: ${p.sources.map((u) => `<a href="${esc(u)}" target="_blank" rel="nofollow noopener">${esc(new URL(u).hostname.replace(/^www\./, ''))}</a>`).join(', ')}</p>` : ''}
         ${!p.claimed ? `<div class="box" id="claimbox"><h3>Is this yours?</h3><p class="muted">${p.submitted ? 'Someone submitted this site.' : 'We added this listing from public information.'} Claim it free to manage it${p.kind === 'place' ? ' and keep its details right' : ', edit it and count signups'}.</p>
-          ${p.kind === 'place' && !p.hasWebsite ? '<p class="muted">Claiming places without a website is coming soon.</p>' : '<div class="row"><button class="btn" type="button" id="claim">Claim this listing</button></div>'}</div>` : ''}
+          ${p.kind === 'place' && !p.hasWebsite ? '<p class="muted">Claiming places without a website is coming soon.</p>' : '<div class="row"><button class="btn" type="button" id="claim">Claim this listing</button><button class="btn ghost" type="button" id="unlist">Remove it</button></div>'}</div>` : ''}
         ${place ? `<div class="box" id="findus"><h3>Find us on Comuna</h3><p class="muted">Own or work at ${esc(p.name)}? Put this link or QR code on your door, menu or receipts. People who arrive through it count toward your rank, within the same limits as everyone else.</p>
           <div class="row"><button class="btn" type="button" id="getfind">Get the link and QR code</button></div></div>` : ''}
         <p class="muted">${place ? '' : esc(p.category)}${p.forSale ? ' · Listed for sale, open to offers' : ''}${p.isDemo ? ' · Demo listing' : ''}</p>
@@ -517,25 +517,42 @@ async function viewProfile(slug) {
     $('#sharebox').innerHTML = shareBox(p, s);
     bindCopy($('#sharebox'));
   };
-  const cb = $('#claim');
-  if (cb) cb.onclick = async () => {
+  // Claiming and removing need the same proof that the site is theirs.
+  const claim = async (remove) => {
     if (!ME.user) return signIn(location.pathname);
+    const done = async (c) => {
+      if (c.removed) { toast('Removed from Comuna.'); return navigate('/'); }
+      toast('It is yours now.'); ME = await api('/api/me'); renderNav(); viewProfile(slug);
+    };
     try {
-      const c = await api(`/api/claim/${slug}`, { method: 'POST', body: {} });
-      if (c.claimed) { toast('It is yours now.'); ME = await api('/api/me'); renderNav(); return viewProfile(slug); }
-      $('#claimbox').innerHTML = `<h3>Claim ${esc(p.name)}</h3><p>Add this tag inside the &lt;head&gt; of ${esc(c.url)}, publish, then press Verify.</p>
-        <pre>${esc(c.tag)}</pre><div class="row"><button class="btn ghost" type="button" data-copy="${esc(c.tag)}">Copy tag</button><button class="btn" type="button" id="verify">Verify</button></div><p class="muted" id="cmsg"></p>`;
+      const c = await api(`/api/claim/${slug}`, { method: 'POST', body: { remove } });
+      if (c.ok) return done(c);
+      $('#claimbox').innerHTML = `<h3>${remove ? 'Remove' : 'Claim'} ${esc(p.name)}</h3><p>To show the site is yours, add this tag inside the &lt;head&gt; of ${esc(c.url)}, publish, then press ${remove ? 'Remove' : 'Verify'}. You can delete the tag afterwards.</p>
+        <pre>${esc(c.tag)}</pre><div class="row"><button class="btn ghost" type="button" data-copy="${esc(c.tag)}">Copy tag</button><button class="btn" type="button" id="verify">${remove ? 'Remove from Comuna' : 'Verify'}</button></div><p class="muted" id="cmsg"></p>`;
       bindCopy($('#claimbox'));
       $('#verify').onclick = async () => {
-        try { await api(`/api/claim/${slug}/verify`, { method: 'POST', body: {} }); toast('Claimed. It is yours now.'); ME = await api('/api/me'); renderNav(); viewProfile(slug); }
+        try { await done(await api(`/api/claim/${slug}/verify`, { method: 'POST', body: { remove } })); }
         catch (e) { $('#cmsg').textContent = e.message; }
       };
     } catch (e) { toast(e.message); }
+  };
+  if ($('#claim')) $('#claim').onclick = () => claim(false);
+  if ($('#unlist')) $('#unlist').onclick = () => {
+    if (!ME.user) return signIn(location.pathname);
+    $('#claimbox').innerHTML = `<h3>Remove ${esc(p.name)}?</h3><p class="muted">It leaves the grid and we won't add it again. Its points are not kept.</p>
+      <div class="row"><button class="btn" type="button" id="unyes">Yes, remove it</button><button class="btn ghost" type="button" id="unno">Keep it</button></div>`;
+    $('#unyes').onclick = () => claim(true);
+    $('#unno').onclick = () => viewProfile(slug);
   };
   if (p.isMaker) {
     const s = await api(`/api/share/${slug}`, { method: 'POST', body: {} });
     $('#makerbox').innerHTML = makerBox(p, s);
     bindCopy($('#makerbox'));
+    // The first press asks, the second removes.
+    $('#takedown').onclick = async (e) => {
+      if (!e.target.dataset.sure) { e.target.dataset.sure = '1'; e.target.textContent = 'Press again to remove it for good'; return; }
+      try { await api(`/api/project/${slug}`, { method: 'POST', body: { remove: true } }); toast('Removed from Comuna.'); ME = await api('/api/me'); renderNav(); navigate('/'); } catch (er) { toast(er.message); }
+    };
     $('#edit').onsubmit = async (e) => {
       e.preventDefault();
       const f = new FormData(e.target);
@@ -571,7 +588,7 @@ function makerBox(p, s) {
       <label for="e-tag">Tagline</label><input type="text" id="e-tag" name="tagline" maxlength="140" value="${esc(p.tagline || '')}">
       <label for="e-cat">Category</label><select id="e-cat" name="category">${CFG.categories.map((c) => `<option ${c === p.category ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <label><input type="checkbox" name="forSale" ${p.forSale ? 'checked' : ''}> Open to offers to buy this project</label>
-      <div class="row"><button class="btn" type="submit">Save changes</button></div></form>`;
+      <div class="row"><button class="btn" type="submit">Save changes</button></div><p class="muted"><button class="btn ghost" type="button" id="takedown">Remove from Comuna</button></p></form>`;
 }
 
 function bindCopy(root) {
@@ -597,10 +614,18 @@ async function viewAdmin() {
       <p><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(p.host)}</a></p>
       ${p.tagline ? `<p>${esc(p.tagline)}</p>` : ''}<p class="muted">Why it's waiting: ${esc(p.reason || 'not checked')}</p>
       <div class="row"><button class="btn em" type="button" data-p="${esc(p.slug)}" data-s="live">Approve</button><button class="btn ghost" type="button" data-p="${esc(p.slug)}" data-s="rejected">Reject</button></div></div>`).join('') || '<p class="muted">Nothing is waiting.</p>'}
+    <h2 class="sec">App finder</h2>
+    <div class="box"><p>Looks for small AI-built apps on GitHub, one step an hour, and checks up to ${d.finder.perDay} a day.</p>
+      <label for="f-mode">Setting</label><select id="f-mode">${[['off', 'Off'], ['review', 'On, and I approve each app'], ['on', 'On, and apps that pass the AI check go live']].map(([k, t]) => `<option value="${k}"${d.finder.mode === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
+      <p class="muted">${d.finder.queue} found and not checked yet.</p>
+      ${d.finder.finds.length ? `<table><tr><th>Site</th><th>Result</th><th>Why</th></tr>${d.finder.finds.map((x) => `<tr><td><a href="https://github.com/${esc(x.repo)}" target="_blank" rel="noopener noreferrer nofollow">${esc(x.host)}</a></td><td>${esc(x.status)}</td><td>${esc(x.reason || '')}</td></tr>`).join('')}</table>` : ''}</div>
+    <form class="box" id="fix"><h3>Fix a listing</h3>
+      <label for="x-q">App address on Comuna, or its website</label><div class="row"><input type="text" id="x-q" placeholder="chromapick or example.com"><button class="btn ghost" type="button" id="x-load">Load</button></div>
+      <div id="x-form"></div></form>
     <h2 class="sec">Held after a spike</h2>
     ${d.held.length ? `<table><tr><th>Project</th><th>Type</th><th>Count</th><th></th></tr>${d.held.map((h) => `<tr><td><a href="/p/${esc(h.slug)}" data-nav>${esc(h.name)}</a></td><td>${esc(h.type)}</td><td>${h.n}</td><td><button class="btn" data-h="${esc(h.slug)}" data-a="approve">Count them</button> <button class="btn ghost" data-h="${esc(h.slug)}" data-a="reject">Reject</button></td></tr>`).join('')}</table>` : '<p class="muted">Nothing on hold.</p>'}
     <h2 class="sec">Latest listings</h2>
-    <table><tr><th>Project</th><th>Site</th><th>GPI</th><th>Status</th><th></th></tr>${d.latest.map((p) => `<tr><td><a href="/p/${esc(p.slug)}" data-nav>${esc(p.name)}</a></td><td>${esc(p.host)}</td><td>${p.gpi}</td><td>${esc(p.status)}</td><td><button class="btn ghost" data-p="${esc(p.slug)}" data-s="${p.status === 'live' ? 'hidden' : 'live'}">${p.status === 'live' ? 'Hide' : 'Show'}</button></td></tr>`).join('')}</table>
+    <table><tr><th>Project</th><th>Site</th><th>GPI</th><th>Status</th><th></th></tr>${d.latest.map((p) => `<tr><td><a href="/p/${esc(p.slug)}" data-nav>${esc(p.name)}</a></td><td>${esc(p.host)}</td><td>${p.gpi}</td><td>${esc(p.status)}</td><td>${p.status === 'withdrawn' ? '' : `<button class="btn ghost" data-p="${esc(p.slug)}" data-s="${p.status === 'live' ? 'hidden' : 'live'}">${p.status === 'live' ? 'Hide' : 'Show'}</button>`} <button class="btn ghost" type="button" data-fix="${esc(p.slug)}">Edit</button></td></tr>`).join('')}</table>
     <form class="box" id="osm"><h3>Import places from OpenStreetMap</h3><p class="muted">Adds or updates every matching place inside the city boundary. Facts come only from OpenStreetMap tags.</p>
       <label for="o-city">City</label><select id="o-city" name="city">${Object.entries(CFG.cities).map(([k, c]) => `<option value="${esc(k)}">${esc(c.name)}</option>`).join('')}</select>
       <label for="o-cat">Category</label><select id="o-cat" name="category"><option value="*">All categories</option>${Object.entries(CFG.cats).map(([k, c]) => `<option value="${esc(k)}">${esc(c.name)}</option>`).join('')}</select>
@@ -624,6 +649,28 @@ async function viewAdmin() {
       <div class="row"><button class="btn" type="submit">Add niche</button><button class="btn ghost" type="button" id="rescore">Rescore now</button></div></form>`;
   app.querySelectorAll('[data-h]').forEach((b) => b.onclick = async () => { await api('/api/admin/held', { method: 'POST', body: { slug: b.dataset.h, action: b.dataset.a } }); viewAdmin(); });
   app.querySelectorAll('[data-p]').forEach((b) => b.onclick = async () => { await api('/api/admin/project', { method: 'POST', body: { slug: b.dataset.p, status: b.dataset.s } }); ME = await api('/api/me'); renderNav(); viewAdmin(); });
+  $('#f-mode').onchange = async (e) => { try { await api('/api/admin/finder', { method: 'POST', body: { mode: e.target.value } }); toast('Saved'); } catch (er) { toast(er.message); viewAdmin(); } };
+  const loadFix = async (q) => {
+    let p; try { p = await api(`/api/admin/listing?q=${encodeURIComponent(q)}`); } catch (er) { toast(er.message); return; }
+    $('#x-form').innerHTML = `<label for="x-name">Name</label><input type="text" id="x-name" maxlength="60" value="${esc(p.name)}">
+      <label for="x-tag">Short description (up to 140 letters)</label><input type="text" id="x-tag" maxlength="140" value="${esc(p.tagline)}">
+      <label for="x-desc">Longer description</label><textarea id="x-desc" maxlength="600" style="font-family:inherit;font-size:16px">${esc(p.description)}</textarea>
+      <label for="x-cat">Category</label><select id="x-cat">${CFG.categories.map((c) => `<option${c === p.category ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>
+      <label for="x-slug">Page address: /p/</label><input type="text" id="x-slug" maxlength="40" value="${esc(p.slug)}"><p class="muted">The old address keeps working.</p>
+      <div class="row"><button class="btn" type="submit">Save</button></div>`;
+    $('#fix').dataset.slug = p.slug;
+    $('#fix').scrollIntoView({ block: 'start' });
+  };
+  $('#x-load').onclick = () => loadFix($('#x-q').value);
+  app.querySelectorAll('[data-fix]').forEach((b) => b.onclick = () => loadFix(b.dataset.fix));
+  $('#fix').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!$('#x-name')) return loadFix($('#x-q').value);
+    try {
+      await api('/api/admin/edit', { method: 'POST', body: { slug: $('#fix').dataset.slug, name: $('#x-name').value, tagline: $('#x-tag').value, description: $('#x-desc').value, category: $('#x-cat').value, newSlug: $('#x-slug').value } });
+      toast('Saved'); viewAdmin();
+    } catch (er) { toast(er.message); }
+  };
   $('#niche').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/admin/niche', { method: 'POST', body: Object.fromEntries(f) }); CFG = await api('/api/config'); toast('Niche added'); };
   $('#imps').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); const o = $('#impsout'); o.hidden = false; o.textContent = 'Importing…';
     try { const r = await api('/api/admin/import-sites', { method: 'POST', body: { urls: f.get('urls'), niche: f.get('niche') || null } }); o.textContent = JSON.stringify(r.results, null, 2); } catch (er) { o.textContent = er.message; } };
