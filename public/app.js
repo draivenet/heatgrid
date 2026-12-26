@@ -617,7 +617,7 @@ async function viewAdmin() {
     <h2 class="sec">App finder</h2>
     <div class="box"><p>Looks for small AI-built apps on GitHub, one step an hour, and checks up to ${d.finder.perDay} a day.</p>
       <label for="f-mode">Setting</label><select id="f-mode">${[['off', 'Off'], ['review', 'On, and I approve each app'], ['on', 'On, and apps that pass the AI check go live']].map(([k, t]) => `<option value="${k}"${d.finder.mode === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
-      <p class="muted">${d.finder.queue} waiting to be checked.</p>
+      <p class="muted">${d.finder.queue} found and not checked yet.</p>
       ${d.finder.finds.length ? `<table><tr><th>Site</th><th>Result</th><th>Why</th></tr>${d.finder.finds.map((x) => `<tr><td><a href="https://github.com/${esc(x.repo)}" target="_blank" rel="noopener noreferrer nofollow">${esc(x.host)}</a></td><td>${esc(x.status)}</td><td>${esc(x.reason || '')}</td></tr>`).join('')}</table>` : ''}</div>
     <form class="box" id="fix"><h3>Fix a listing</h3>
       <label for="x-q">App address on Comuna, or its website</label><div class="row"><input type="text" id="x-q" placeholder="chromapick or example.com"><button class="btn ghost" type="button" id="x-load">Load</button></div>

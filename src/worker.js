@@ -714,7 +714,7 @@ const runFinder = (env) => finderStep(env, now(), {
     await env.DB.prepare(
       `INSERT INTO projects (slug, url, host, name, tagline, description, icon, image, category, maker_id, webhook_secret, color, created_at, claimed, status, review_reason, sources)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
-    ).bind(await uniqueSlug(env.DB, name), meta.url, f.host, name, meta.description.slice(0, 140), meta.description.slice(0, 600), meta.icon, meta.image,
+    ).bind(await uniqueSlug(env.DB, name), meta.url, f.host, name, shorten(meta.description, 140), shorten(meta.description, 600), meta.icon, meta.image,
       review.category || guessCategory(`${meta.name} ${meta.description} ${meta.keywords}`), SYSTEM_USER, rand(16), colorFor(f.host), now(),
       live ? 'live' : 'pending', live ? review.reason : `Found on GitHub (${f.repo}). ${review.reason}`, JSON.stringify([meta.url, `https://github.com/${f.repo}`])).run();
   },
