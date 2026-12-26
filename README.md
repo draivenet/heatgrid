@@ -79,7 +79,7 @@ It covers app pages only. Visits to every page, with countries and devices, are 
 
 Set `GA_ID` in `wrangler.jsonc` to turn it on (`public/ga.js`). Visitors in Europe are asked first (`src/consent.js`), and nothing from Google Analytics loads until they agree. Everyone can switch it off on `/privacy`. Admins aren't counted.
 
-It sends page views, `app_open`, `visit_click`, `upvote`, `save`, `share` and `app_submit`, without share codes or anything about the account. The site sends its own page views, so in the property's Enhanced measurement, "Page changes based on browser history events" must be off, or moves between pages count twice.
+It sends page views, `app_open`, `visit_click`, `upvote`, `save`, `share` and `app_submit`, without share codes or anything about the account. Keep Enhanced measurement off in the property: the site sends its own page views, so they would count twice, and its link tracking would send share codes to Google.
 
 ### Badges, share pictures and history
 
