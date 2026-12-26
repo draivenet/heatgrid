@@ -42,6 +42,8 @@
     // Google accounts can never open it.
     "ADMIN_LOGINS": "draivenet",
     // Public id of the "Heatgrid dev" GitHub OAuth app. The secret is set in Cloudflare as GITHUB_CLIENT_SECRET.
-    "GITHUB_CLIENT_ID": "Ov23li5gmEuwBxsO5wxh"
+    "GITHUB_CLIENT_ID": "Ov23li5gmEuwBxsO5wxh",
+    // Google Analytics measurement id (G-...). Public. Empty means no Google Analytics and no question about cookies.
+    "GA_ID": ""
   }
 }
