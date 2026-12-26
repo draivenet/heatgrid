@@ -1,6 +1,6 @@
 # Heatgrid
 
-A free marketplace for AI-built and vibe-coded apps. The front page is a grid where every project holds a tile, and tile size is earned by real engagement through the **Genuine Popularity Index (GPI)**, never bought.
+A free marketplace for indie apps built with AI. The front page is a grid where every project holds a tile, and tile size is earned by real engagement through the **Genuine Popularity Index (GPI)**, never bought.
 
 Runs entirely on Cloudflare's free tier: one Worker (API + static assets), a D1 database, and an hourly cron that rescores everything.
 

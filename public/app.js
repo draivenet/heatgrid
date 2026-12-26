@@ -411,7 +411,7 @@ async function viewGrid(niche) {
   const niches = CFG.niches.filter((n) => n.slug !== niche && n.kind !== 'places');
   app.innerHTML = `
     <section class="hero"><h1>${info ? esc(info.name) : 'The periodic table of AI-built apps.'}</h1>
-      <p>${info ? esc(info.description || '') : 'Every app earns its space through genuine engagement.'}</p></section>
+      <p>${info ? esc(info.description || '') : 'The home for indie apps built with AI. Every app earns its space through genuine engagement.'}</p></section>
     <div class="search"><input id="q" type="search" placeholder="Search apps…" aria-label="Search apps" value="${esc(filter.q)}">
       <select id="cat" aria-label="Category"><option value="">All categories</option>${cats.map((c) => `<option ${c === filter.cat ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select id="sort" aria-label="Sort">${Object.entries(SORTS).map(([k, [n]]) => `<option value="${k}" ${k === filter.sort ? 'selected' : ''}>Sort: ${n}</option>`).join('')}</select><button id="lucky" type="button">Surprise me</button></div>
@@ -506,8 +506,9 @@ async function viewProfile(slug) {
       <div>
         <div class="phead" style="background:${catColor(p.category)}"><i class="ic" aria-hidden="true">${symbol(p)}</i>
           <div><h1>${esc(p.name)}</h1><p>${esc(p.tagline || p.host)}</p></div></div>
+        <div id="yours"></div>
         <div class="stats">
-          <div><strong>${p.fresh ? 'New' : '#' + (p.rank ?? '–')}</strong><small>${p.fresh ? 'In the launch lane' : place && p.cat ? `of ${p.totalProjects} ${esc(CFG.cats[p.cat]?.noun || '')}` : `Rank of ${p.totalProjects}`}</small></div>
+          <div><strong>${p.fresh || !p.rank ? 'New' : '#' + p.rank}</strong><small>${p.fresh || !p.rank ? 'In the launch lane' : place && p.cat ? `of ${p.totalProjects} ${esc(CFG.cats[p.cat]?.noun || '')}` : `Rank of ${p.totalProjects}`}</small></div>
           <div><strong>${p.gpi}</strong><small>GPI</small></div>
           <div><strong>${(b.counts?.share || 0) + (b.counts?.reshare || 0)}</strong><small>Shared visits</small></div>
           <div><strong>${b.counts?.save || 0}</strong><small>Saves</small></div></div>
@@ -594,7 +595,8 @@ async function viewProfile(slug) {
     if (!ME.user) return signIn(location.pathname);
     const done = async (c) => {
       if (c.removed) { toast('Removed from Comuna.'); return navigate('/'); }
-      toast('It is yours now.'); ME = await api('/api/me'); renderNav(); viewProfile(slug);
+      ME = await api('/api/me'); renderNav();
+      history.replaceState({ mine: 'claimed' }, ''); await viewProfile(slug); scrollTo(0, 0);
     };
     try {
       const c = await api(`/api/claim/${slug}`, { method: 'POST', body: { remove } });
@@ -618,7 +620,10 @@ async function viewProfile(slug) {
   };
   if (p.isMaker) {
     const s = await api(`/api/share/${slug}`, { method: 'POST', body: {} });
-    $('#makerbox').innerHTML = makerBox(p, s);
+    // Right after listing or claiming, the link and picture come first instead of in the maker's column.
+    const mine = history.state?.mine;
+    if (mine) { $('#yours').innerHTML = yoursBox(p, s, mine); bindCopy($('#yours')); }
+    $('#makerbox').innerHTML = makerBox(p, s, !!mine);
     bindCopy($('#makerbox'));
     // The first press asks, the second removes.
     $('#takedown').onclick = async (e) => {
@@ -633,26 +638,39 @@ async function viewProfile(slug) {
   }
 }
 
-function shareBox(p, s) {
+const pictureHtml = (p) => `<img class="pic" src="${esc(p.picture)}" alt="${esc(p.name)} on Comuna" width="1200" height="630" loading="lazy">
+      <div class="row"><a class="btn" href="${esc(p.picture)}" download="${esc(p.slug)}-comuna.png">Download picture</a></div>`;
+
+function linkHtml(p, s) {
   const text = encodeURIComponent(`${p.name}: ${p.tagline || ''}`);
   const u = encodeURIComponent(s.url);
-  return `<div class="box"><h3>${s.isMaker ? 'Your share link' : 'Share it'}</h3>
-    <div class="row"><input type="text" readonly value="${esc(s.url)}" aria-label="Share link"><button class="btn" type="button" data-copy="${esc(s.url)}">Copy link</button></div>
-    <div class="row"><a class="btn ghost" href="https://twitter.com/intent/tweet?text=${text}&url=${u}" target="_blank" rel="noopener">Post on X</a>
+  return `<div class="row"><input type="text" readonly value="${esc(s.url)}" aria-label="Share link"><button class="btn" type="button" data-copy="${esc(s.url)}">Copy link</button></div>
+    <div class="row">${navigator.share ? `<button class="btn" type="button" data-share="${esc(s.url)}" data-title="${esc(p.name)}">Share</button>` : ''}<a class="btn ghost" href="https://twitter.com/intent/tweet?text=${text}&url=${u}" target="_blank" rel="noopener">Post on X</a>
       <a class="btn ghost" href="https://www.linkedin.com/sharing/share-offsite/?url=${u}" target="_blank" rel="noopener">LinkedIn</a>
       <a class="btn ghost" href="https://www.reddit.com/submit?url=${u}&title=${text}" target="_blank" rel="noopener">Reddit</a></div>
-    <p class="muted">${s.isMaker ? 'New visitors who arrive through your link and stick around count double.' : 'People who arrive through links you share count extra for this project.'}</p></div>
-    ${p.picture ? `<div class="box"><h3>Share picture</h3><p class="muted">Ready to post. It also shows up by itself when you share the link.</p>
-      <img class="pic" src="${esc(p.picture)}" alt="${esc(p.name)} on Comuna" width="1200" height="630" loading="lazy">
-      <div class="row"><a class="btn" href="${esc(p.picture)}" download="${esc(p.slug)}-comuna.png">Download picture</a></div></div>
+    <p class="muted">${s.isMaker ? 'New visitors who arrive through your link and stick around count double.' : 'People who arrive through links you share count extra for this project.'}</p>`;
+}
+
+function yoursBox(p, s, mine) {
+  return `<div class="box yours"><h2>${mine === 'claimed' ? `${esc(p.name)} is yours now` : `${esc(p.name)} is on the grid`}</h2>
+    <p>Share your tile. It grows when real people visit, save and come back.</p>
+    ${linkHtml(p, s)}
+    ${p.picture ? `<p class="muted">This picture shows up by itself when you share the link.</p>${pictureHtml(p)}` : ''}</div>`;
+}
+
+// shown: the link and picture are already on the page.
+function shareBox(p, s, shown) {
+  return `${shown ? '' : `<div class="box"><h3>${s.isMaker ? 'Your share link' : 'Share it'}</h3>${linkHtml(p, s)}</div>`}
+    ${p.picture ? `${shown ? '' : `<div class="box"><h3>Share picture</h3><p class="muted">Ready to post. It also shows up by itself when you share the link.</p>
+      ${pictureHtml(p)}</div>`}
     <div class="box"><h3>Badge for your website</h3><p class="muted">Is this your app? Add the badge if you like. It's optional and doesn't change your rank.</p>
       <p><img src="${esc(p.badge.image)}" alt="Find us on Comuna" width="150" height="50" loading="lazy"></p>
       <textarea readonly aria-label="Badge code">${esc(p.badge.code)}</textarea><div class="row"><button class="btn" type="button" data-copy="${esc(p.badge.code)}">Copy badge code</button></div></div>` : ''}`;
 }
 
-function makerBox(p, s) {
+function makerBox(p, s, shown) {
   const hook = `curl -X POST ${location.origin}/api/hook/${p.slug} \\\n  -H "X-Heatgrid-Secret: ${p.webhookSecret}" \\\n  -H "content-type: application/json" \\\n  -d '{"id":"<your user id>"}'`;
-  return `${shareBox(p, s)}
+  return `${shareBox(p, s, shown)}
     <div class="box"><h3>Count confirmed signups</h3><p class="muted">Call this from your backend when someone who came from Comuna signs up or buys. Each one adds 8 points.</p>
       <pre>${esc(hook)}</pre><div class="row"><button class="btn" type="button" data-copy="${esc(hook)}">Copy</button></div></div>
     <form class="box" id="edit"><h3>Edit listing</h3>
@@ -667,6 +685,7 @@ function bindCopy(root) {
   root.querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch { toast('Copy blocked, select the text instead'); }
   });
+  root.querySelectorAll('[data-share]').forEach((b) => b.onclick = () => navigator.share({ title: b.dataset.title, url: b.dataset.share }).catch(() => {}));
 }
 
 async function viewMe() {
@@ -781,6 +800,8 @@ async function viewAdmin() {
 function viewAbout() {
   document.title = 'How the Genuine Popularity Index works · Comuna';
   app.innerHTML = `<article class="prose"><h1>How the Genuine Popularity Index works</h1>
+    <h2>Who Comuna is for</h2><p>Comuna is the home for indie apps built with AI: apps made by one person or a small team, with AI doing some or all of the coding. While the grid is young, it also shows some well-known AI tools that we added from public information. Being listed doesn't mean those were made with AI.</p>
+    <h2>How the score works</h2>
     <p>Every project gets a score each hour: <strong>GPI = 100 × log10(1 + genuine points)</strong>. Rank decides tile size, and size is never for sale.</p>
     <h2>What earns points</h2>
     <table><tr><th>Action</th><th>Points</th></tr><tr><td>Click through to the maker's site</td><td>1</td></tr><tr><td>New visitor through the maker's share link</td><td>2</td></tr>
@@ -831,8 +852,7 @@ $('#subf').onsubmit = async (e) => {
     if (r.pending) { ME = await api('/api/me'); renderNav(); return toast(`Thanks! ${r.name} needs a quick look from us before it goes live.`); }
     ME = await api('/api/me');
     renderNav();
-    navigate(`/p/${r.slug}`);
-    toast(`${r.name} is live in Fresh launches. Share your link to grow it.`);
+    navigate(`/p/${r.slug}`, { mine: 'listed' });
   } catch (er) {
     subNote(er.message, true);
     if (er.data?.slug) $('#subnote').innerHTML = `${esc(er.message)}. <a href="/p/${esc(er.data.slug)}" data-nav>See its listing</a>`;
@@ -841,7 +861,7 @@ $('#subf').onsubmit = async (e) => {
 document.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => b.closest('dialog').close());
 
 // ---------- router ----------
-function navigate(to) { history.pushState(null, '', to); route(); reloadIfOld(); }
+function navigate(to, state = null) { history.pushState(state, '', to); route(); reloadIfOld(); }
 
 // Pages change without a reload, so a tab left open would keep old code and styles after an update.
 // Compare the files this tab started with to the live ones, and reload once when they differ.
