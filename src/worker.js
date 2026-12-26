@@ -1,3 +1,4 @@
+import { betterAddress } from './address.js';
 import { score, trend, pickGems, TREND_DAYS, assignTiers, isSpike, isNewAccount, LABELS, TIERS, SIGNALS, DAY, WINDOW_DAYS } from './gpi.js';
 import { readSiteMeta, guessCategory, normalizeUrl } from './meta.js';
 import {
@@ -656,10 +657,15 @@ async function importSites(ctx, b) {
   for (const raw of urls) {
     const url = normalizeUrl(raw);
     if (!url) { out.push({ url: raw, error: 'bad url' }); continue; }
-    const host = new URL(url).hostname.replace(/^www\./, '');
-    if (await db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(host).first()) { out.push({ url, skipped: 'already listed' }); continue; }
+    const listed = (h) => db.prepare('SELECT 1 FROM projects WHERE host = ?').bind(h).first();
+    let host = new URL(url).hostname.replace(/^www\./, '');
+    if (await listed(host)) { out.push({ url, skipped: 'already listed' }); continue; }
     const meta = await readSiteMeta(url);
     if (!meta.ok) { out.push({ url, error: meta.error }); continue; }
+    // A renamed product redirects to its new address, so list it under that one.
+    const landed = new URL(meta.url || url).hostname.replace(/^www\./, '');
+    if (landed !== host && await listed(landed)) { out.push({ url, skipped: 'already listed' }); continue; }
+    host = landed;
     const name = (meta.name || host.split('.')[0]).slice(0, 60);
     const slug = await uniqueSlug(db, name);
     await db.prepare(
@@ -1174,11 +1180,8 @@ export async function rebuild(env) {
 export default {
   async fetch(req, env, ectx) {
     const url = new URL(req.url);
-    // Once a custom domain is live, send the old workers.dev address and www there (GitHub sign-in only knows one).
-    if (env.CANONICAL_HOST && url.hostname !== env.CANONICAL_HOST && (url.hostname.endsWith('.workers.dev') || url.hostname === 'www.' + env.CANONICAL_HOST)) {
-      url.hostname = env.CANONICAL_HOST;
-      return Response.redirect(url.toString(), 301);
-    }
+    const better = betterAddress(req.url, env.CANONICAL_HOST);
+    if (better) return Response.redirect(better, req.method === 'GET' || req.method === 'HEAD' ? 301 : 308);
     const path = url.pathname;
     const first = path.split('/')[1] || '';
     const isApp = path === '/' || ['sitemap.xml', 'robots.txt', 'llms.txt', 'methodology', 'about', 'privacy', 'api', 'auth', 'go', 'p', 'picture', 'n', 'qr'].includes(first) || (LOCAL && !!CITIES[first]);
