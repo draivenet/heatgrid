@@ -202,10 +202,12 @@ async function apiConfig(ctx) {
   });
 }
 
-// Only a number, so the daily reminder can ask without signing in.
+// Only numbers, so the daily reminder can ask without signing in. `listed` is what people submitted and got listed in the last day.
 async function apiWaiting({ env }) {
-  const waiting = await memo('waiting', async () => (await env.DB.prepare("SELECT COUNT(*) n FROM projects WHERE status = 'pending'").first()).n);
-  return json({ waiting });
+  return json(await memo('waiting', () => env.DB.prepare(
+    `SELECT COALESCE(SUM(status = 'pending'), 0) waiting, COALESCE(SUM(status = 'live' AND maker_id != ?1 AND created_at > ?2), 0) listed
+     FROM projects WHERE status = 'pending' OR created_at > ?2`
+  ).bind(SYSTEM_USER, now() - DAY).first()));
 }
 
 async function apiGrid(ctx) {
