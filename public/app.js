@@ -800,7 +800,7 @@ async function viewAdmin() {
 function viewAbout() {
   document.title = 'How the Genuine Popularity Index works · Comuna';
   app.innerHTML = `<article class="prose"><h1>How the Genuine Popularity Index works</h1>
-    <h2>Who Comuna is for</h2><p>Comuna is the home for indie apps built with AI: apps made by one person or a small team, with AI doing some or all of the coding. While the grid is young, it also shows some well-known AI tools that we added from public information. Being listed doesn't mean those were made with AI.</p>
+    <h2>Who Comuna is for</h2><p>Comuna is the home for indie apps built with AI: apps made by one person or a small team, with AI doing some or all of the coding.</p>
     <h2>How the score works</h2>
     <p>Every project gets a score each hour: <strong>GPI = 100 × log10(1 + genuine points)</strong>. Rank decides tile size, and size is never for sale.</p>
     <h2>What earns points</h2>
