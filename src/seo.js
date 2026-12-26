@@ -252,8 +252,16 @@ ${urls.map((u) => `<url><loc>${esc(origin + u.path)}</loc><lastmod>${isoDate(u.l
 </urlset>`;
 }
 
+// Link preview crawlers are named because Facebook's debugger asks for it when it reports a robots.txt block.
 export function robots(origin) {
-  return `User-agent: *
+  return `User-agent: facebookexternalhit
+User-agent: facebookcatalog
+User-agent: Twitterbot
+User-agent: LinkedInBot
+User-agent: WhatsApp
+Allow: /
+
+User-agent: *
 Allow: /
 Disallow: /api/
 Disallow: /auth/
