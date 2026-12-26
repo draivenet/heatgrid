@@ -153,8 +153,6 @@ async function markMaker(ctx) {
 const BOT_UA = /bot|crawl|spider|slurp|preview|fetch|monitor|headless|lighthouse|facebookexternalhit|embedly|curl|wget|python|go-http/i;
 // Sites people submitted get 72 hours in the launch lane; preloaded ones don't.
 const isFresh = (p, t = now()) => (p.claimed !== 0 || !!p.submitted) && t - p.created_at < FRESH_MS;
-// Without real Turnstile keys the human check always passes, so listing then still needs sign-in.
-const openSubmit = (env) => !!(env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET) || env.DEV_LOGIN === '1';
 const isBot = (req) => BOT_UA.test(req.headers.get('user-agent') || '');
 
 async function addEvent(ctx, p, type, extra = {}) {
@@ -182,7 +180,6 @@ async function apiConfig(ctx) {
     signInGithub: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
     signIn: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET) || env.DEV_LOGIN === '1',
     devLogin: env.DEV_LOGIN === '1',
-    openSubmit: openSubmit(env),
     categories: CATEGORIES,
     tiers: TIERS,
     trendDays: TREND_DAYS,
@@ -408,7 +405,7 @@ async function apiHuman(ctx) {
 const siteForReview = (host, meta) => ({ host, name: meta.name, description: `${meta.description} ${meta.keywords}`.trim(), text: meta.text });
 
 async function apiSubmit(ctx, waitUntil) {
-  if (!ctx.user && !openSubmit(ctx.env)) return err(401, 'Sign in with GitHub to submit');
+  if (!ctx.user) return err(401, 'Sign in with GitHub to submit');
   if (!ctx.human) return err(403, 'Please complete the human check first');
   const body = await readBody(ctx.req);
   const url = normalizeUrl(body.url);
